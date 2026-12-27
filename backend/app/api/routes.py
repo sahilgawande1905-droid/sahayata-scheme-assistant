@@ -1,0 +1,416 @@
+import json
+import uuid
+from fastapi import APIRouter, HTTPException, Query
+
+from app.core.config import MANDATORY_DISCLAIMER
+from app.db.database import get_connection
+from app.schemas.contracts import (
+    BenchmarkResponse,
+    EvaluateRequest,
+    EvaluateResponse,
+    IntakeExtractRequest,
+    IntakeExtractResponse,
+    ReadinessDagRequest,
+    ReadinessDagResponse,
+    ReadinessSessionResponse,
+    ReadinessUpdateRequest,
+    ReadinessUpdateResponse,
+    SessionDetailResponse,
+    SessionListResponse,
+)
+from app.services.ai_intake import run_intake_pipeline, translate_verdicts
+from app.services.benchmark_runner import run_synthetic_benchmark
+from app.services.dag_planner import build_readiness_dag
+from app.services.risk_scanner import scan_submission_risks
+from app.services.rule_evaluator import evaluate_profile
+
+router = APIRouter(prefix="/api", tags=["gw2"])
+
+
+@router.post("/intake/extract", response_model=IntakeExtractResponse)
+async def intake_extract(payload: IntakeExtractRequest) -> IntakeExtractResponse:
+    """
+    Runs the LangGraph + PydanticAI intake pipeline with automatic deterministic
+    fallback on missing key, timeout (>8s), or API/network error.
+    """
+    session_id = payload.session_id or f"sess_{uuid.uuid4().hex[:10]}"
+    existing_dict = payload.existing_profile.model_dump(exclude_unset=True)
+
+    result = await run_intake_pipeline(
+        raw_text=payload.raw_text,
+        language=payload.language,
+        existing_profile=existing_dict,
+    )
+
+    conn = get_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO citizen_sessions (
+                session_id, mode, language, raw_input_text, extracted_profile_json, is_profile_confirmed
+            ) VALUES (?, ?, ?, ?, ?, 0)
+            ON CONFLICT(session_id) DO UPDATE SET
+                mode = excluded.mode,
+                language = excluded.language,
+                raw_input_text = excluded.raw_input_text,
+                extracted_profile_json = excluded.extracted_profile_json,
+                is_profile_confirmed = 0,
+                updated_at = datetime('now')
+            """,
+            (
+                session_id,
+                payload.mode,
+                payload.language,
+                payload.raw_text,
+                json.dumps(result["extracted_profile"]),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return IntakeExtractResponse(
+        session_id=session_id,
+        mode=payload.mode,
+        extracted_profile=result["extracted_profile"],
+        missing_fields=result["missing_fields"],
+        follow_up_questions=result["follow_up_questions"],
+        contradictions=result["contradictions"],
+        ai_mode=result["ai_mode"],
+        requires_confirmation=True,
+        disclaimer=MANDATORY_DISCLAIMER,
+    )
+
+
+@router.post("/evaluate", response_model=EvaluateResponse)
+async def evaluate(payload: EvaluateRequest) -> EvaluateResponse:
+    if payload.confirmed is not True:
+        raise HTTPException(
+            status_code=400,
+            detail="Profile must be explicitly confirmed by the user (confirmed=true) before evaluation.",
+        )
+
+    confirmed_dict = payload.confirmed_profile.model_dump()
+    conn = get_connection()
+    try:
+        evaluations = evaluate_profile(
+            conn,
+            confirmed_dict,
+            scheme_ids=payload.scheme_ids,
+        )
+        risks = scan_submission_risks(confirmed_dict, conn=conn)
+        evaluations, ai_mode = await translate_verdicts(evaluations, language=payload.language)
+
+        conn.execute(
+            """
+            INSERT INTO citizen_sessions (
+                session_id, mode, language, confirmed_profile_json, is_profile_confirmed, evaluation_results_json
+            ) VALUES (?, ?, ?, ?, 1, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                mode = excluded.mode,
+                language = excluded.language,
+                confirmed_profile_json = excluded.confirmed_profile_json,
+                is_profile_confirmed = 1,
+                evaluation_results_json = excluded.evaluation_results_json,
+                updated_at = datetime('now')
+            """,
+            (
+                payload.session_id,
+                payload.mode,
+                payload.language,
+                json.dumps(confirmed_dict),
+                json.dumps(evaluations),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return EvaluateResponse(
+        session_id=payload.session_id,
+        mode=payload.mode,
+        evaluations=evaluations,
+        risk_warnings=risks,
+        ai_mode=ai_mode,
+        disclaimer=MANDATORY_DISCLAIMER,
+    )
+
+
+@router.post("/readiness/dag", response_model=ReadinessDagResponse)
+def readiness_dag(payload: ReadinessDagRequest) -> ReadinessDagResponse:
+    conn = get_connection()
+    try:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO citizen_sessions (session_id, is_profile_confirmed)
+            VALUES (?, 1)
+            """,
+            (payload.session_id,),
+        )
+
+        existing_rows = conn.execute(
+            "SELECT doc_id, status FROM readiness_tracker WHERE session_id = ?",
+            (payload.session_id,),
+        ).fetchall()
+        existing_statuses = {r["doc_id"]: r["status"] for r in existing_rows}
+
+        try:
+            dag_result = build_readiness_dag(
+                conn,
+                scheme_ids=payload.scheme_ids,
+                already_held_doc_ids=payload.already_held_doc_ids,
+                existing_statuses=existing_statuses,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        for group in dag_result["office_groups"]:
+            for doc in group["docs"]:
+                tracker_id = f"trk_{payload.session_id}_{doc['doc_id']}"
+                is_comp = 1 if doc["status"] == "OBTAINED" else 0
+                conn.execute(
+                    """
+                    INSERT INTO readiness_tracker (
+                        tracker_id, session_id, doc_id, status, is_completed, selected_scheme_ids_json
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(session_id, doc_id) DO UPDATE SET
+                        selected_scheme_ids_json = excluded.selected_scheme_ids_json,
+                        updated_at = datetime('now')
+                    """,
+                    (
+                        tracker_id,
+                        payload.session_id,
+                        doc["doc_id"],
+                        doc["status"],
+                        is_comp,
+                        json.dumps(doc["required_by_schemes"]),
+                    ),
+                )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return ReadinessDagResponse(
+        session_id=payload.session_id,
+        **dag_result,
+        disclaimer=MANDATORY_DISCLAIMER,
+    )
+
+
+@router.get("/sessions", response_model=SessionListResponse)
+def list_sessions(limit: int = Query(default=25, ge=1, le=100)) -> SessionListResponse:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT session_id, mode, language, is_profile_confirmed, created_at, updated_at
+            FROM citizen_sessions
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    return SessionListResponse(
+        sessions=[
+            {
+                "session_id": r["session_id"],
+                "mode": r["mode"] if r["mode"] in ("citizen", "csc_operator") else "citizen",
+                "language": r["language"],
+                "is_profile_confirmed": bool(r["is_profile_confirmed"]),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ],
+        disclaimer=MANDATORY_DISCLAIMER,
+    )
+
+
+@router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
+def get_session_detail(session_id: str) -> SessionDetailResponse:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM citizen_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+
+    return SessionDetailResponse(
+        session_id=row["session_id"],
+        mode=row["mode"] if row["mode"] in ("citizen", "csc_operator") else "citizen",
+        language=row["language"],
+        raw_input_text=row["raw_input_text"],
+        extracted_profile=json.loads(row["extracted_profile_json"]) if row["extracted_profile_json"] else None,
+        confirmed_profile=json.loads(row["confirmed_profile_json"]) if row["confirmed_profile_json"] else None,
+        is_profile_confirmed=bool(row["is_profile_confirmed"]),
+        evaluation_results=json.loads(row["evaluation_results_json"]) if row["evaluation_results_json"] else None,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        disclaimer=MANDATORY_DISCLAIMER,
+    )
+
+
+@router.get("/readiness/{session_id}", response_model=ReadinessSessionResponse)
+def get_readiness_session(session_id: str) -> ReadinessSessionResponse:
+    conn = get_connection()
+    try:
+        sess_row = conn.execute(
+            "SELECT confirmed_profile_json FROM citizen_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if sess_row is None:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+
+        rows = conn.execute(
+            """
+            SELECT rt.doc_id, rt.status, rt.is_completed, rt.selected_scheme_ids_json, rt.updated_at,
+                   d.name, d.issuing_office, d.avg_wait_days
+            FROM readiness_tracker rt
+            JOIN documents_dag d ON d.doc_id = rt.doc_id
+            WHERE rt.session_id = ?
+            ORDER BY d.issuing_office, d.avg_wait_days, rt.doc_id
+            """,
+            (session_id,),
+        ).fetchall()
+
+        if not rows:
+            raise HTTPException(status_code=404, detail=f"No readiness checklist found for session '{session_id}'.")
+
+        confirmed_profile = json.loads(sess_row["confirmed_profile_json"]) if sess_row["confirmed_profile_json"] else {}
+        risks = scan_submission_risks(confirmed_profile, conn=conn) if confirmed_profile else []
+    finally:
+        conn.close()
+
+    docs = [
+        {
+            "doc_id": r["doc_id"],
+            "name": r["name"],
+            "issuing_office": r["issuing_office"],
+            "avg_wait_days": int(r["avg_wait_days"]),
+            "status": r["status"],
+            "is_completed": bool(r["is_completed"]),
+            "selected_scheme_ids": json.loads(r["selected_scheme_ids_json"]),
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
+    total_docs = len(docs)
+    completed_docs = sum(1 for d in docs if d["is_completed"])
+    completion_pct = round((completed_docs / total_docs) * 100.0, 2) if total_docs else 0.0
+
+    return ReadinessSessionResponse(
+        session_id=session_id,
+        total_docs=total_docs,
+        completed_docs=completed_docs,
+        completion_pct=completion_pct,
+        documents=docs,
+        risk_warnings=risks,
+        disclaimer=MANDATORY_DISCLAIMER,
+    )
+
+
+@router.patch("/readiness/{session_id}/{doc_id}", response_model=ReadinessUpdateResponse)
+def update_readiness_item(
+    session_id: str,
+    doc_id: str,
+    payload: ReadinessUpdateRequest,
+) -> ReadinessUpdateResponse:
+    new_status = payload.status or ("OBTAINED" if payload.is_completed else "PENDING")
+    is_comp = 1 if (payload.is_completed or new_status == "OBTAINED") else 0
+
+    conn = get_connection()
+    try:
+        cur = conn.execute(
+            """
+            UPDATE readiness_tracker
+            SET is_completed = ?, status = ?, updated_at = datetime('now')
+            WHERE session_id = ? AND doc_id = ?
+            """,
+            (is_comp, new_status, session_id, doc_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Checklist item '{doc_id}' for session '{session_id}' not found.",
+            )
+        conn.commit()
+        row = conn.execute(
+            "SELECT status, is_completed, updated_at FROM readiness_tracker WHERE session_id = ? AND doc_id = ?",
+            (session_id, doc_id),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    return ReadinessUpdateResponse(
+        session_id=session_id,
+        doc_id=doc_id,
+        status=row["status"],
+        is_completed=bool(row["is_completed"]),
+        updated_at=row["updated_at"],
+        disclaimer=MANDATORY_DISCLAIMER,
+    )
+
+
+def _row_to_benchmark_response(row) -> BenchmarkResponse:
+    raw = json.loads(row["results_json"])
+    if isinstance(raw, list):
+        persona_results = raw
+        elig_acc = row["accuracy_pct"]
+        chk_comp = 0.0
+        unc_rate = 0.0
+    else:
+        persona_results = raw.get("persona_results", [])
+        elig_acc = raw.get("eligibility_accuracy_pct", row["accuracy_pct"])
+        chk_comp = raw.get("checklist_completeness_pct", 0.0)
+        unc_rate = raw.get("uncertain_handling_rate_pct", 0.0)
+
+    return BenchmarkResponse(
+        run_id=row["run_id"],
+        created_at=row["created_at"],
+        total_personas=row["total_personas"],
+        passed_personas=row["passed_personas"],
+        failed_personas=row["failed_personas"],
+        accuracy_pct=row["accuracy_pct"],
+        eligibility_accuracy_pct=elig_acc,
+        checklist_completeness_pct=chk_comp,
+        uncertain_handling_rate_pct=unc_rate,
+        persona_results=persona_results,
+        disclaimer=MANDATORY_DISCLAIMER,
+    )
+
+
+@router.get("/eval/benchmark", response_model=BenchmarkResponse)
+def eval_benchmark(run: bool = Query(default=False)) -> BenchmarkResponse:
+    conn = get_connection()
+    try:
+        if not run:
+            row = conn.execute(
+                "SELECT * FROM eval_runs ORDER BY created_at DESC LIMIT 1"
+            ).fetchone()
+            if row is not None:
+                return _row_to_benchmark_response(row)
+
+        result = run_synthetic_benchmark(conn, triggered_by="api")
+    finally:
+        conn.close()
+
+    return BenchmarkResponse(**result, disclaimer=MANDATORY_DISCLAIMER)
+
+
+@router.post("/eval/benchmark/run", response_model=BenchmarkResponse)
+def eval_benchmark_run() -> BenchmarkResponse:
+    conn = get_connection()
+    try:
+        result = run_synthetic_benchmark(conn, triggered_by="api")
+    finally:
+        conn.close()
+
+    return BenchmarkResponse(**result, disclaimer=MANDATORY_DISCLAIMER)
