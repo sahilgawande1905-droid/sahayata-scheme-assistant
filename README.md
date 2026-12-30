@@ -1,4 +1,4 @@
-# GW-2: Plain-Language Scheme Discovery & Application Readiness Assistant
+# Sahayata Guide (`sahayata-scheme-assistant`) — Plain-Language Scheme Discovery & Application Readiness Assistant
 
 **Team:** Hacksters | **Track:** Incursion 2027 - Glass Wall (`GW-2`)  
 **Safeguard:** *Guidance only - not a guarantee of official approval.*
@@ -25,6 +25,11 @@ Plain-Language Input (en / hi / mr)
 ---
 
 ## 2. Setup, Test & Run Commands
+
+```bash
+git clone https://github.com/sahilgawande1905-droid/sahayata-scheme-assistant.git
+cd sahayata-scheme-assistant
+```
 
 ### Backend Setup & Run (Windows PowerShell 5.1)
 ```powershell
@@ -68,7 +73,7 @@ npm run dev
 
 ### Repository Structure & Documentation
 ```text
-gw2-scheme-assistant/
+sahayata-scheme-assistant/
 ├── backend/
 │   ├── app/                  # FastAPI entrypoint, routes, config, SQLite DB & seed, schemas, AI/rule/DAG/risk/benchmark services
 │   ├── tests/                # test_personas.py, test_edge_cases.py, test_compliance_audit.py, test_security_audit.py
@@ -80,7 +85,7 @@ gw2-scheme-assistant/
 │   ├── ARCHITECTURE.md       # 3-tier Hybrid Neuro-Symbolic architecture & data flow
 │   ├── AUDIT_REPORT.md       # Initial audit + post-fix status
 │   ├── DB_SCHEMA.md          # SQLite DDL for all 6 tables
-│   ├── RULES_FOR_AI.md       # Neuro-symbolic guardrails & AI safety rules
+│   ├── ENGINEERING_GUARDRAILS.md # Neuro-symbolic guardrails & AI safety rules
 │   └── SECURITY_SOC_AUDIT.md # OWASP & AI-safety hardening audit
 ├── frontend/
 │   ├── src/                  # React + TypeScript + Tailwind + i18next (en/hi/mr) UI
@@ -143,4 +148,4 @@ gw2-scheme-assistant/
   - Gupta, S. (2017), *"Perils of the Paperwork"* (J-PAL)
   - Scroll.in / Artha India Research Advisors on India's fragmented welfare & Aadhaar-seeding exclusion
   - Additional deck context references: Indus Action (2026), ACM FAccT (2026), JEP (2025)
-- **Repository License:** [MIT](LICENSE)
+- **Repository License:** [MIT](./LICENSE)

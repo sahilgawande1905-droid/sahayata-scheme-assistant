@@ -1,6 +1,6 @@
-# Rules for AI & Engineering Guardrails
+# Engineering & AI-Safety Guardrails
 
-This document is the **strict source of truth** for all development on the GW-2 Hackathon Prototype: **Sahayata Guide — Plain-Language Scheme Discovery & Application Readiness Assistant**. All human developers and AI coding assistants must follow these rules without exception.
+This specification defines the architectural boundaries, deterministic evaluation guarantees, and AI-safety controls for **Sahayata Guide** (`sahayata-scheme-assistant`).
 
 ---
 

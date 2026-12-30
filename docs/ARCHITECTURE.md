@@ -53,13 +53,13 @@ The GW-2 prototype (**Sahayata Guide — Plain-Language Scheme Discovery & Appli
 ## 2. Directory Map
 
 ```text
-gw2-scheme-assistant/
+sahayata-scheme-assistant/
 ├── docs/
 │   ├── API_CONTRACT.md              # Exact JSON request/response schemas & validation rules
 │   ├── ARCHITECTURE.md              # 3-tier layout, directory map, end-to-end data flow
 │   ├── AUDIT_REPORT.md              # Initial audit + post-fix status
 │   ├── DB_SCHEMA.md                 # Exact SQLite DDL for all 6 tables
-│   ├── RULES_FOR_AI.md              # Hard guardrails, exclusions, 4-state & HITL rules
+│   ├── ENGINEERING_GUARDRAILS.md    # Hard guardrails, exclusions, 4-state & HITL rules
 │   └── SECURITY_SOC_AUDIT.md        # OWASP & AI-safety audit + post-fix hardening status
 ├── data/
 │   └── gw2.db                       # Single-file SQLite database (auto-initialized/seeded)

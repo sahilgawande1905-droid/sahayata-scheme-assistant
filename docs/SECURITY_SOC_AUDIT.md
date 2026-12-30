@@ -6,9 +6,9 @@
 > - **Deferred (Phase 3 Production Hardening):** Full user authentication/RBAC for `GET /api/sessions`, extracting `routes.py` inline SQL into a repository layer, per-IP rate limiting, session TTL cleanup, HTTPS/CSP/`--reload` removal, and optional voice/QR/PWA enhancements.
 
 **Audit Date:** 2026-12-30  
-**Target Repository:** `c:\Users\sahil\gw2-scheme-assistant`  
+**Target Repository:** `sahayata-scheme-assistant`  
 **Audit Mode:** Strict Read-Only on App Code (created only `backend/tests/test_security_audit.py` and `docs/SECURITY_SOC_AUDIT.md`)  
-**Standards Referenced:** OWASP Top 10:2025 (`A01`–`A10`), OWASP Top 10 for LLM Applications 2026 (`LLM01`–`LLM10`), GW-2 Neuro-Symbolic Guardrails (`docs/RULES_FOR_AI.md`)
+**Standards Referenced:** OWASP Top 10:2025 (`A01`–`A10`), OWASP Top 10 for LLM Applications 2026 (`LLM01`–`LLM10`), GW-2 Neuro-Symbolic Guardrails (`docs/ENGINEERING_GUARDRAILS.md`)
 
 ---
 
@@ -203,7 +203,7 @@ The GW-2 prototype demonstrates **strong core neuro-symbolic separation** in its
 - `pip-audit` status: **`UNAVAILABLE`** in `backend/.venv` (`WARNING: Package(s) not found: pip-audit`), so Python CVE status could not be scanned locally.
 
 #### 5.2 Frontend Dependencies — **`PARTIAL`**
-- `frontend/package.json` runtime dependencies (`i18next`, `react`, `react-dom`, `react-i18next`) are all actively used with zero bloat (`jsPDF` mentioned in `docs/RULES_FOR_AI.md` is not installed).
+- `frontend/package.json` runtime dependencies (`i18next`, `react`, `react-dom`, `react-i18next`) are all actively used with zero bloat (`jsPDF` mentioned in `docs/ENGINEERING_GUARDRAILS.md` is not installed).
 - `npm audit --omit=dev` exited with code `1` reporting **1 moderate vulnerability** (`i18next <26.3.4`, `GHSA-6jcc-5g8w-32mx` — `deepExtend` object corruption/DoS; fix requires breaking bump to `i18next@27.2.17`), **0 high/critical CVEs**.
 
 #### 5.3 Git Hygiene — **`PASS`**
@@ -253,9 +253,9 @@ The GW-2 prototype demonstrates **strong core neuro-symbolic separation** in its
 
 ```text
 ============================= test session starts =============================
-platform win32 -- Python 3.14.3, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\sahil\gw2-scheme-assistant\backend\.venv\Scripts\python.exe
+platform win32 -- Python 3.14.3, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\sahil\sahayata-scheme-assistant\backend\.venv\Scripts\python.exe
 cachedir: .pytest_cache
-rootdir: C:\Users\sahil\gw2-scheme-assistant\backend
+rootdir: C:\Users\sahil\sahayata-scheme-assistant\backend
 configfile: pytest.ini
 plugins: anyio-4.16.0, langsmith-0.18.3, platformdirs-4.16.0
 collecting ... collected 23 items

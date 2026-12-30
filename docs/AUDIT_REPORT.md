@@ -6,11 +6,11 @@
 > - **Test Suite (`88 passed`):** `test_personas.py`, `test_edge_cases.py`, `test_compliance_audit.py` (renamed from `test_audit_strict.py`), and `test_security_audit.py`. See [docs/SECURITY_SOC_AUDIT.md](SECURITY_SOC_AUDIT.md) for the security, SoC & AI-safety hardening status and deferred Phase 3 items.
 
 **Audit Date:** 2026-12-27  
-**Target Repository:** `c:\Users\sahil\gw2-scheme-assistant`  
+**Target Repository:** `sahayata-scheme-assistant`  
 **Audit Sources:**
 - (A) Hackathon Rules & GW-2 Spec (`Incursion2027_Track4_Glass_Wall.pdf`, pages 4, 8, 9)
 - (B) Submitted Deck Claims (`hacksters.pptx` — not present in workspace; audited against all enumerated slide claims from Slides 2–8)
-- (C) Locked Internal Docs (`docs/RULES_FOR_AI.md`, `docs/ARCHITECTURE.md`, `docs/DB_SCHEMA.md`, `docs/API_CONTRACT.md`)
+- (C) Locked Internal Docs (`docs/ENGINEERING_GUARDRAILS.md`, `docs/ARCHITECTURE.md`, `docs/DB_SCHEMA.md`, `docs/API_CONTRACT.md`)
 
 ---
 
@@ -100,7 +100,7 @@ The deterministic Python rule engine, NetworkX DAG planner, and Risk Scanner cor
 | **Slide 5** | All 4 pre-submission risks + discretionary clauses flagged for official verification | `PASS` | `risk_scanner.py:11-40` + `rule_evaluator.py:194-195` (`"Note: Final approval includes a discretionary review clause."`). |
 | **Slide 5** | Conflict structured side-by-side diffs & near-miss 1 vs 2+ gaps | `PARTIAL` | Rule conflicts return structured `{field_a, value_a, field_b, value_b, reason}` (`rule_evaluator.py:24-85`), but intake contradictions are unstructured strings (`ai_intake.py:195-198`) and near-miss gaps are plain text (`rule_evaluator.py:185`). |
 | **Slide 5** | Bonuses: Citizen Wizard, CSC Console, `en`/`hi`/`mr` toggle, Printable Checklist, Scorecard | `NOT_BUILT` | All 5 UI views are `NOT_BUILT` (`frontend/` empty). Backend supports `en`/`hi`/`mr` template translation (`ai_intake.py:345-378`) and benchmark JSON (`routes.py:186`). |
-| **Slide 6–7** | Zero real user data; single SQLite (no CWD bug); checklist persistence; Slide 7 benchmark metrics | `FAIL` | CWD DB path bug is fixed (`config.py:10-12` resolves `C:\Users\sahil\gw2-scheme-assistant\data\gw2.db` from both root and `backend/`), **but** checklist persistence has no read/update API and Slide 7 metrics (`Checklist Completeness`, `Missing & Conflict Handling Rate`) are absent from `benchmark_runner.py`. |
+| **Slide 6–7** | Zero real user data; single SQLite (no CWD bug); checklist persistence; Slide 7 benchmark metrics | `FAIL` | CWD DB path bug is fixed (`config.py:10-12` resolves `C:\Users\sahil\sahayata-scheme-assistant\data\gw2.db` from both root and `backend/`), **but** checklist persistence has no read/update API and Slide 7 metrics (`Checklist Completeness`, `Missing & Conflict Handling Rate`) are absent from `benchmark_runner.py`. |
 | **Slide 8** | Phase 2/3 items not falsely claimed as built; source verification documented | `PARTIAL` | Code/docs do not falsely claim Phase 2/3 features, **but** PPT citations (Indus Action 2026, ACM FAccT 2026, JEP 2025) and source assumptions are undocumented in the repo. |
 
 ---
@@ -154,7 +154,7 @@ Failed tests in `tests/test_audit_strict.py`:
 6. `test_evaluate_typo_key_rejected` — `assert 200 == 422` (typo key `annual_income` silently accepted).
 
 ### Repo Hygiene Checks
-- **DB files on disk:** `C:\Users\sahil\gw2-scheme-assistant\data\gw2.db (61440 bytes)` (single file; `DB_PATH` resolves identically from repo root and `backend/`).
+- **DB files on disk:** `C:\Users\sahil\sahayata-scheme-assistant\data\gw2.db (61440 bytes)` (single file; `DB_PATH` resolves identically from repo root and `backend/`).
 - **Git check:** `git version 2.55.0.windows.5`; `git status` -> `fatal: not a git repository (or any of the parent directories): .git` (exit code 1).
 - **Forbidden imports / `.gov.in` grep:** 0 matches.
 - **PII / secret pattern grep:** 0 matches.
