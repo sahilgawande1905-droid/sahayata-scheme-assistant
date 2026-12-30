@@ -4,7 +4,7 @@ This specification defines the architectural boundaries, deterministic evaluatio
 
 ---
 
-## 1. Locked Tech Stack (Do Not Substitute)
+## 1. Core Tech Stack
 
 | Layer | Locked Technology | Purpose |
 | :--- | :--- | :--- |
@@ -14,7 +14,7 @@ This specification defines the architectural boundaries, deterministic evaluatio
 | **Database** | SQLite (`data/gw2.db`) | Single local file persistence for all 6 tables (`schemes`, `documents_dag`, `citizen_sessions`, `readiness_tracker`, `synthetic_application_records`, `eval_runs`) |
 | **Testing** | `pytest` | 4 suites (`88 passed`): `test_personas.py`, `test_edge_cases.py`, `test_compliance_audit.py`, `test_security_audit.py` |
 
-Do **not** introduce alternative frameworks, ORMs that obscure DDL, or external databases.
+The stack intentionally avoids external databases, ORMs that obscure SQLite DDL, vector stores, or heavy multi-agent frameworks.
 
 ---
 

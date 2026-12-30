@@ -1,51 +1,45 @@
 # System Architecture
 
-The GW-2 prototype (**Sahayata Guide — Plain-Language Scheme Discovery & Application Readiness Assistant**) uses a **3-tier Hybrid Neuro-Symbolic Architecture** that separates AI-assisted language understanding from deterministic eligibility and document-readiness logic.
+**Sahayata Guide** (`sahayata-scheme-assistant`) uses a **3-tier Hybrid Neuro-Symbolic Architecture** that isolates probabilistic AI language processing from deterministic eligibility evaluation, pre-submission risk scanning, and document-dependency planning.
 
 ---
 
-## 1. 3-Tier Layout
+## 1. System Architecture Diagram
 
-```text
-+-----------------------------------------------------------------------------+
-| TIER 1: PRESENTATION LAYER (React + TypeScript + Vite + Tailwind + i18next) |
-|                                                                             |
-|  [1. Citizen Guided Wizard]   [2. Helper Console]    [3. Quality Scorecard] |
-|   - Step 1: Plain intake       - Saved case sidebar   - 12-persona KPIs     |
-|   - Step 2: Review Gate        - Conflict resolver    - Re-run benchmark    |
-|   - Step 3: 4-State Matches    - 409 case-copy flow                         |
-|   - Step 4: @media print plan  - Citizen handout                            |
-+--------------------------------------+--------------------------------------+
-                                       | HTTP / JSON (docs/API_CONTRACT.md)
-                                       v
-+-----------------------------------------------------------------------------+
-| TIER 2: APPLICATION & NEURO-SYMBOLIC CORE (FastAPI + LangGraph + NetworkX)  |
-|                                                                             |
-|  +---------------------------+       +-----------------------------------+  |
-|  | AI Language Layer         |       | Human-in-the-Loop Review Gate     |  |
-|  | (Gemini 3.5 Flash-Lite +  | ----> | - Enforces confirmed: StrictBool  |  |
-|  |  LangGraph + PydanticAI)  |       | - X-Session-Token ownership guard |  |
-|  | - Pre-LLM redact_pii()    |       +-----------------+-----------------+  |
-|  | - <citizen_input> bounds  |                         |                    |
-|  | - Sanitized en/hi/mr      |                         v                    |
-|  +---------------------------+       +-----------------------------------+  |
-|                                      | Deterministic Symbolic Core       |  |
-|                                      | - 4-State Rule Engine             |  |
-|                                      |   (ELIGIBLE/INELIGIBLE/           |  |
-|                                      |    INCOMPLETE/CONFLICT)           |  |
-|                                      | - Pre-Submission Risk Scanner     |  |
-|                                      | - NetworkX Document DAG Engine    |  |
-|                                      +-----------------------------------+  |
-+--------------------------------------+--------------------------------------+
-                                       | sqlite3 (docs/DB_SCHEMA.md)
-                                       v
-+-----------------------------------------------------------------------------+
-| TIER 3: PERSISTENCE & VERIFICATION (SQLite + pytest)                        |
-|                                                                             |
-|  - data/gw2.db: 6 tables (schemes, documents_dag, citizen_sessions,         |
-|                 readiness_tracker, synthetic_application_records, eval_runs)|
-|  - backend/tests/: 4 pytest suites (88 passing tests)                       |
-+-----------------------------------------------------------------------------+
+```mermaid
+flowchart TB
+    subgraph T1["Tier 1: Presentation Layer (React 19 + TypeScript + Vite + Tailwind + i18next)"]
+        WIZ["Citizen Guided Wizard (Step1TellUs -> Step4VisitPlan)"]
+        HLP["Helper Console (Saved Cases, Conflict Resolver, 409 Case Copy)"]
+        QSC["Quality Scorecard (12-Persona KPIs & Re-run)"]
+        API_CLI["Typed API Client (localStorage X-Session-Token & URL Guard)"]
+    end
+
+    subgraph T2["Tier 2: Application & Neuro-Symbolic Core (FastAPI + LangGraph + NetworkX)"]
+        ROUTES["FastAPI Router (/api/intake, /api/evaluate, /api/readiness, /api/sessions, /api/eval)"]
+        AI["AI Language Layer (redact_pii + Gemini 3.5 Flash-Lite / Regex Fallback + Output Sanitizer)"]
+        GATE["Human-in-the-Loop Gate (confirmed: StrictBool + X-Session-Token Guard)"]
+        RULES["Deterministic 4-State Rule Engine (rule_evaluator.py)"]
+        RISK["Pre-Submission Risk Scanner (risk_scanner.py)"]
+        DAG["NetworkX Document DAG Planner (dag_planner.py)"]
+    end
+
+    subgraph T3["Tier 3: Persistence & Verification (SQLite + pytest)"]
+        DB["SQLite data/gw2.db (schemes, documents_dag, citizen_sessions, readiness_tracker, synthetic_application_records, eval_runs)"]
+        TESTS["pytest Suite (88 tests across 4 files)"]
+    end
+
+    WIZ --> API_CLI
+    HLP --> API_CLI
+    QSC --> API_CLI
+    API_CLI -->|HTTP / JSON| ROUTES
+    ROUTES --> AI
+    ROUTES --> GATE
+    GATE --> RULES
+    GATE --> RISK
+    ROUTES --> DAG
+    ROUTES --> DB
+    TESTS -.->|verifies| ROUTES
 ```
 
 ---
@@ -57,10 +51,10 @@ sahayata-scheme-assistant/
 ├── docs/
 │   ├── API_CONTRACT.md              # Exact JSON request/response schemas & validation rules
 │   ├── ARCHITECTURE.md              # 3-tier layout, directory map, end-to-end data flow
-│   ├── AUDIT_REPORT.md              # Initial audit + post-fix status
+│   ├── AUDIT_REPORT.md              # System quality & compliance audit
 │   ├── DB_SCHEMA.md                 # Exact SQLite DDL for all 6 tables
-│   ├── ENGINEERING_GUARDRAILS.md    # Hard guardrails, exclusions, 4-state & HITL rules
-│   └── SECURITY_SOC_AUDIT.md        # OWASP & AI-safety audit + post-fix hardening status
+│   ├── ENGINEERING_GUARDRAILS.md    # Architectural boundaries, 4-state & AI-safety guardrails
+│   └── SECURITY_SOC_AUDIT.md        # OWASP & AI-safety audit report
 ├── data/
 │   └── gw2.db                       # Single-file SQLite database (auto-initialized/seeded)
 ├── backend/
@@ -72,9 +66,9 @@ sahayata-scheme-assistant/
 │   │   ├── schemas/contracts.py     # Strict Pydantic v2 models (extra="forbid")
 │   │   └── services/                # ai_intake.py, rule_evaluator.py, dag_planner.py, risk_scanner.py, benchmark_runner.py
 │   ├── tests/
-│   │   ├── test_compliance_audit.py # Strict compliance, boundary, and contract checks
-│   │   ├── test_edge_cases.py       # Fallbacks, negations, Hindi/Marathi, state filtering, DAG cycles
-│   │   ├── test_personas.py         # 12 synthetic personas (84 scheme checks)
+│   │   ├── test_compliance_audit.py # 29 strict compliance, boundary & contract tests
+│   │   ├── test_edge_cases.py       # 19 fallback, negation, Hindi/Marathi, state & DAG cycle tests
+│   │   ├── test_personas.py         # 17 tests covering 12 synthetic personas (84 scheme checks)
 │   │   └── test_security_audit.py   # 23 adversarial security, SoC & AI-safety tests
 │   ├── .env.example
 │   └── requirements.txt
@@ -120,7 +114,7 @@ sahayata-scheme-assistant/
    - `Step4VisitPlan.tsx` supports clean `@media print` offline handouts.
 
 5. **Helper Console Cross-Tab & `409` Case-Copy Fallback (`HelperConsole.tsx`)**
-   - `client.ts` stores `X-Session-Token` in `localStorage` (with `sessionStorage` fallback), enabling CSC operators to resolve conflicts across tabs on the same browser (`200 OK`).
+   - `client.ts` stores `X-Session-Token` in `localStorage` (with `sessionStorage` fallback), enabling operators to resolve conflicts across tabs on the same browser (`200 OK`).
    - If a confirmed session lacks an ownership token (e.g., older pre-token session or another browser) and `POST /api/evaluate` returns `409`, `HelperConsole.tsx` catches it cleanly and offers a one-click **"Save as New Case Copy"** flow (`csc_copy_<timestamp>`).
 
 6. **Quality Scorecard (`GET /api/eval/benchmark`, `POST /api/eval/benchmark/run`)**

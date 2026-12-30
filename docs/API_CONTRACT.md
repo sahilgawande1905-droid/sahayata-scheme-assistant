@@ -8,11 +8,10 @@
   - `confirmed`: `StrictBool` (must be JSON boolean `true`; string `"true"` or `1` is rejected with `422`; `false` is rejected with `400`).
   - `raw_text`: `min_length=1`, `max_length=4000`.
   - `language`: `"en" | "hi" | "mr"`.
-  - `session_id`: `^[A-Za-z0-9_-]{2,64}$` (`min_length=2`, `max_length=64`).
-  - `doc_id`: `^[A-Za-z0-9_-]{2,64}$` on `PATCH /api/readiness/{session_id}/{doc_id}` (returns `404` if invalid or missing).
-  - `scheme_ids`: `max_length=25` on `EvaluateRequest`; `min_length=1`, `max_length=25` on `ReadinessDagRequest`.
-  - `already_held_doc_ids`: `max_length=50` on `ReadinessDagRequest`.
-  - `CitizenProfileStrict` numeric bounds: `age` (`0..120`), `annual_income_inr` (`>= 0`), `attendance_pct` (`0..100`), `income_cert_days_old` (`>= 0`). String numbers (e.g. `"45000"`) are rejected.
+  - `session_id` and `doc_id` path parameters: `^[A-Za-z0-9_-]{2,64}$` (`min_length=2`, `max_length=64`; invalid `doc_id` on `PATCH` returns `404`).
+  - `IdentifierStr` items (`scheme_ids`, `already_held_doc_ids`, `expired_certificates`, `application_record_id`): `^[A-Za-z0-9_-]{1,64}$` (`min_length=1`, `max_length=64`).
+  - List caps: `scheme_ids` (`max_length=25` on `EvaluateRequest`; `min_length=1`, `max_length=25` on `ReadinessDagRequest`), `already_held_doc_ids` (`max_length=50`), `expired_certificates` (`max_length=25`).
+  - `CitizenProfileStrict` field bounds: `age` (`0..120`, `StrictInt`), `annual_income_inr` (`>= 0`), `attendance_pct` (`0..100`), `income_cert_days_old` (`>= 0`), `state` (`max_length=64`), `bank_account_status` (`max_length=32`). String numbers (e.g. `"45000"`) are rejected.
 - **Session Ownership Header (`X-Session-Token`):**
   - `POST /api/intake/extract` and `POST /api/evaluate` mint/return an `X-Session-Token` response header.
   - Callers must pass `X-Session-Token` when modifying an already-confirmed session (`is_profile_confirmed == 1`):
@@ -38,7 +37,7 @@
 ## 1. `POST /api/intake/extract`
 Scrubs PII via `redact_pii()`, then extracts structured citizen profile attributes from plain-language input using `GEMINI_MODEL` (default `google:gemini-3.5-flash-lite`) + LangGraph + PydanticAI, with deterministic regex fallback (`ai_mode: "fallback"`). Extracted values are sanitized via `_sanitize_extracted_profile()` and `_sanitize_llm_text()`. Does **not** evaluate eligibility.
 
-### Request
+### Intake Request
 ```json
 {
   "session_id": "sess_01HZYX",
@@ -54,7 +53,7 @@ Scrubs PII via `redact_pii()`, then extracts structured citizen profile attribut
 - `mode` (`"citizen" | "csc_operator"`, default `"citizen"`).
 - `existing_profile` (`CitizenProfileStrict`, optional): Previously collected facts to merge/update.
 
-### Response (`200 OK`, includes `X-Session-Token` header)
+### Intake Response (`200 OK`, includes `X-Session-Token` header)
 ```json
 {
   "session_id": "sess_01HZYX",
@@ -108,7 +107,7 @@ Scrubs PII via `redact_pii()`, then extracts structured citizen profile attribut
 ## 2. `POST /api/evaluate`
 Runs the **deterministic 4-state rule engine** and pre-submission risk scanner against a **human-confirmed** profile. Rejects `confirmed != true` with `400 Bad Request` and rejects unauthorized overwrites of confirmed profiles with `409 Conflict`.
 
-### Request
+### Evaluation Request
 ```json
 {
   "session_id": "sess_01HZYX",
@@ -129,7 +128,7 @@ Runs the **deterministic 4-state rule engine** and pre-submission risk scanner a
 }
 ```
 
-### Response (`200 OK`, includes `X-Session-Token` header)
+### Evaluation Response (`200 OK`, includes `X-Session-Token` header)
 ```json
 {
   "session_id": "sess_01HZYX",
@@ -176,17 +175,25 @@ Runs the **deterministic 4-state rule engine** and pre-submission risk scanner a
 
 ## 3. `POST /api/readiness/dag`
 Computes a deduplicated, office-grouped document readiness plan and **critical-path wait time** using `NetworkX`.
-- Request: `{"session_id": "...", "scheme_ids": ["IGNWPS", ...], "already_held_doc_ids": []}`.
-- Rejects empty or unknown `scheme_ids` with `422 Unprocessable Entity`.
-- Creates the session row with `is_profile_confirmed = 0` if it does not exist yet (`INSERT OR IGNORE`), and preserves any existing `status` / `is_completed` flags in `readiness_tracker`.
+- **Request:** `{"session_id": "...", "scheme_ids": ["IGNWPS", ...], "already_held_doc_ids": []}`.
+- **Validation & Persistence:** Rejects empty or unknown `scheme_ids` with `422 Unprocessable Entity`. Ensures a parent `citizen_sessions` row exists with `is_profile_confirmed = 0` (`INSERT OR IGNORE`) and preserves existing `status` and `is_completed` flags in `readiness_tracker`.
+- **Response (`200 OK`, `ReadinessDagResponse`):**
+  - `session_id` (`string`)
+  - `total_unique_docs` (`int`)
+  - `critical_path_days` (`int`)
+  - `critical_path_doc_ids` (`list[string]`)
+  - `office_groups`: `[{issuing_office, docs: [{doc_id, name, avg_wait_days, fees_inr, prerequisites, status, required_by_schemes}]}]`
+  - `dag_nodes`: `[{doc_id, name, avg_wait_days, held}]`
+  - `dag_edges`: `[{"from": "<prereq_doc_id>", "to": "<doc_id>"}]`
+  - `disclaimer` (`string`)
 
 ---
 
 ## 4. Session & Checklist Persistence Endpoints
-- `GET /api/sessions?limit=25` (`limit` `1..100`): Lists recent synthetic sessions (`session_id`, `mode`, `language`, `is_profile_confirmed`, `created_at`, `updated_at`).
-- `GET /api/sessions/{session_id}`: Returns saved `raw_input_text`, `extracted_profile`, `confirmed_profile`, `is_profile_confirmed`, `mode`, `evaluation_results`, and timestamps (`404` if missing).
-- `GET /api/readiness/{session_id}`: Returns persisted checklist rows from `readiness_tracker` (`total_docs`, `completed_docs`, `completion_pct`, `documents`, `risk_warnings`; `404` if session or checklist missing).
-- `PATCH /api/readiness/{session_id}/{doc_id}`: Body `{"is_completed": true, "status": "OBTAINED"}` (optional `status`: `"PENDING" | "IN_PROGRESS" | "OBTAINED" | "BLOCKED"`). Updates persistence in `readiness_tracker` (`404` if missing or invalid `doc_id`).
+- `GET /api/sessions?limit=25` (`limit` `1..100`): Lists recent sessions (`{sessions: [{session_id, mode, language, is_profile_confirmed, created_at, updated_at}], disclaimer}`).
+- `GET /api/sessions/{session_id}`: Returns `{session_id, mode, language, raw_input_text, extracted_profile, confirmed_profile, is_profile_confirmed, evaluation_results, created_at, updated_at, disclaimer}` (`404` if missing).
+- `GET /api/readiness/{session_id}`: Returns `{session_id, total_docs, completed_docs, completion_pct, documents: [{doc_id, name, issuing_office, avg_wait_days, status, is_completed, selected_scheme_ids, updated_at}], risk_warnings, disclaimer}` (`404` if session or checklist missing).
+- `PATCH /api/readiness/{session_id}/{doc_id}`: Request `{"is_completed": true, "status": "OBTAINED"}` (optional `status`: `"PENDING" | "IN_PROGRESS" | "OBTAINED" | "BLOCKED"`). Returns `{session_id, doc_id, status, is_completed, updated_at, disclaimer}` (`404` if missing or invalid `doc_id`).
 
 ---
 
