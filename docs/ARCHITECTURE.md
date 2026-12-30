@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TB
     subgraph T1["Tier 1: Presentation Layer (React 19 + TypeScript + Vite + Tailwind + i18next)"]
-        WIZ["Citizen Guided Wizard (Step1TellUs -> Step4VisitPlan)"]
+        WIZ["Citizen Guided Wizard (Step1TellUs to Step4VisitPlan)"]
         HLP["Helper Console (Saved Cases, Conflict Resolver, 409 Case Copy)"]
         QSC["Quality Scorecard (12-Persona KPIs & Re-run)"]
         API_CLI["Typed API Client (localStorage X-Session-Token & URL Guard)"]
