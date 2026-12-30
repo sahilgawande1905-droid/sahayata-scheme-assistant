@@ -1,7 +1,7 @@
 # SQLite Database Schema (`data/gw2.db`)
 
 All persistence uses a single local SQLite file at `data/gw2.db`.
-Foreign key enforcement is enabled on every connection (`PRAGMA foreign_keys = ON;`).
+Every connection opened via `get_connection()` enables Write-Ahead Logging (`PRAGMA journal_mode = WAL;`), lock wait tolerance (`PRAGMA busy_timeout = 5000;`), and foreign key enforcement (`PRAGMA foreign_keys = ON;`).
 JSON columns are stored as `TEXT` containing valid JSON strings.
 
 ---
@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS citizen_sessions (
 
 ## 4. `readiness_tracker`
 Tracks per-session document acquisition status across selected schemes.
-- Calling `POST /api/readiness/dag` ensures a parent `citizen_sessions` row exists with `is_profile_confirmed = 0` (`INSERT OR IGNORE`) and preserves any existing `status` and `is_completed` values across checklist refreshes (`ON CONFLICT(session_id, doc_id) DO UPDATE SET selected_scheme_ids_json = ...`).
+- Calling `POST /api/readiness/dag` verifies `X-Session-Token` (`403` on mismatch) if `citizen_sessions.session_token` is already set, or inserts/updates `citizen_sessions` with `is_profile_confirmed = 0` and a newly minted `session_token` returned in the `X-Session-Token` response header. Existing `status` and `is_completed` values in `readiness_tracker` are preserved across checklist refreshes (`ON CONFLICT(session_id, doc_id) DO UPDATE SET selected_scheme_ids_json = ...`).
 
 ```sql
 CREATE TABLE IF NOT EXISTS readiness_tracker (

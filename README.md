@@ -1,4 +1,4 @@
-# Sahayata Guide (`sahayata-scheme-assistant`)
+# Sahayata Guide
 
 Plain-language welfare scheme discovery, eligibility checking, and document checklist planning for Indian citizens and community service operators.
 
@@ -13,7 +13,7 @@ Plain-language welfare scheme discovery, eligibility checking, and document chec
 
 ---
 
-## Why
+## Overview
 
 People trying to check welfare eligibility usually run into three problems. Circulars are scattered across central and state portals, pure LLM chatbots guess past missing answers or invent rules, and eligible applicants still get turned away at verification because of an unlinked Aadhaar bank account, an inactive KYC status, or an expired income certificate.
 
@@ -21,18 +21,19 @@ Sahayata Guide splits the job cleanly. An LLM handles plain-language intake and 
 
 ---
 
-## What It Does
+## Features
 
-- Accepts natural descriptions in English, Hindi, or Marathi and extracts structured details without requiring anyone to know scheme names. When no Gemini key is configured or the API times out, a local rule-based fallback handles common phrasing.
-- Requires the citizen or operator to review and confirm extracted details before running any eligibility check.
-- Evaluates seven central and state schemes into four explicit states (`ELIGIBLE`, `INELIGIBLE`, `INCOMPLETE`, `CONFLICT`) with dated rule citations, near-miss gaps, and flags for clauses that depend on local officer review. Never guesses past missing answers.
+- Accepts natural descriptions in English, Hindi, or Marathi and extracts structured details without requiring anyone to know scheme names. When no Gemini key is configured or the API times out, a local rule-based fallback handles common phrasing using word-boundary rules (`\b`-bounded regexes) and surfaces `follow_up_questions` and `missing_fields` directly on the review screen.
+- Requires the citizen or operator to review and confirm extracted details (including all 33 supported Indian states and Union Territories) before running any eligibility check.
+- Evaluates seven central and state schemes into four explicit states (`ELIGIBLE`, `INELIGIBLE`, `INCOMPLETE`, `CONFLICT`) with dated rule citations, near-miss gaps, and flags for clauses that depend on local officer review. Flags missing details instead of guessing.
 - Scans for common payout and verification blockers: unlinked Aadhaar bank accounts, dormant bank accounts, expired certificates, and name or birth-date mismatches.
-- Builds a deduplicated document plan grouped by issuing office using `NetworkX`, estimates critical-path wait times, and saves checkbox progress in SQLite across page reloads.
-- Includes a helper console for resolving conflicting profile details across tabs (with a copy-case fallback when an older session is locked), print-friendly one-page checklists, and a 12-persona benchmark view.
+- Builds a deduplicated document plan grouped by issuing office into prerequisite-ordered visit phases using `NetworkX`, estimates critical-path wait times, falls back to `INCOMPLETE` schemes (or disables the checklist with a plain-language note) when zero schemes qualify, and saves checkbox progress in SQLite (`WAL` mode) across page reloads.
+- Operator helper console for reviewing saved sessions, resolving conflicting profile details across tabs (clearing superseded fields cleanly to `null`), and copying locked sessions into a new editable case.
+- High-contrast `@media print` one-page checklists and handouts (hiding operator sidebars and action controls) and a built-in 12-persona benchmark view.
 
 ---
 
-## Architecture
+## System Architecture
 
 ```mermaid
 flowchart TB
@@ -163,7 +164,7 @@ npm run dev                   # http://localhost:5173
 
 ---
 
-## API Overview
+## API Endpoints
 
 See [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) for full request/response schemas and validation constraints.
 
@@ -179,7 +180,7 @@ See [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) for full request/response sch
 
 ---
 
-## Synthetic Data & Limitations
+## Data Model & Limitations
 
 All **7 schemes**, **13 documents**, **12 synthetic personas** (**84** scheme checks), and **3 synthetic application records** are self-contained rule snapshots defined in [`backend/app/db/seed.py`](./backend/app/db/seed.py) and [`backend/app/services/benchmark_runner.py`](./backend/app/services/benchmark_runner.py). They are modeled on public `myScheme` guidelines, not connected to any live portal.
 
@@ -196,32 +197,41 @@ A few practical limits to keep in mind:
 - Wait times and fees in the document graph are representative estimates for dependency ordering, not live district office SLAs.
 - LLM intake can still misread ambiguous phrasing, which is why the confirmation screen cannot be skipped.
 - When running offline without Gemini, the regex fallback covers common English, Hindi, Hinglish, and Marathi patterns but handles fewer edge phrasings than the model.
-- `google:gemini-2.5-flash` was retired for new API users on `2026-12-01` (`404 NOT_FOUND`), so the backend defaults `GEMINI_MODEL` to `google:gemini-3.5-flash-lite`.
+- Default model is `google:gemini-3.5-flash-lite` via `GEMINI_MODEL` (configured after `gemini-2.5-flash` was retired for new API users in December 2026).
 
 ---
 
-## Security
+## Security & Privacy
 
-Every API payload is validated against strict Pydantic schemas that reject unknown keys and type-coerced booleans. Before any text reaches Gemini or SQLite, `redact_pii()` masks 12-digit ID numbers, emails, and Indian phone numbers, while output filters strip HTML tags and block approval-promise wording in English, Hindi, and Marathi.
+Every API payload is validated against strict Pydantic schemas that reject unknown keys and type-coerced booleans, while the frontend API client enforces a 20-second `AbortController` request timeout. Before any text reaches Gemini or SQLite, `redact_pii()` masks 12-digit ID numbers, emails, and Indian phone numbers, `<citizen_input>` delimiter tags are stripped from untrusted input, and output filters strip HTML tags and block approval-promise wording in English, Hindi, and Marathi while preserving negated disclaimers.
 
-Confirmed sessions are protected by a per-session `X-Session-Token` stored in browser `localStorage`, returning `403` or `409` on unauthorized overwrites; in the helper console, a `409` offers a one-click copy-case workflow instead of failing. Planned production hardening—user authentication/RBAC, extracting inline SQL from `routes.py` into a repository layer, rate limiting, session TTL cleanup, and HTTPS/CSP headers—is tracked in [docs/SECURITY_SOC_AUDIT.md](./docs/SECURITY_SOC_AUDIT.md).
+Confirmed sessions and readiness checklists (`POST /api/readiness/dag`, `PATCH /api/readiness/{session_id}/{doc_id}`) are protected by a per-session `X-Session-Token` stored in browser `localStorage` and verified in constant time with `secrets.compare_digest` (omitting token echoes on unauthenticated draft overwrites), returning `403` or `409` on unauthorized access or overwrites; in the helper console, a `409` offers a one-click copy-case workflow instead of failing. Planned production hardening—user authentication/RBAC, extracting inline SQL from `routes.py` into a repository layer, rate limiting, session TTL cleanup, and HTTPS/CSP headers—is tracked in [docs/SECURITY_SOC_AUDIT.md](./docs/SECURITY_SOC_AUDIT.md).
 
 ---
 
 ## Testing
 
 ```powershell
-# Backend (88 tests: personas, compliance, edge cases, security/AI-safety)
+# Backend - Windows PowerShell (92 tests)
 cd backend
 .\.venv\Scripts\python.exe -m pytest -q
+```
 
+```bash
+# Backend - macOS / Linux (92 tests)
+cd backend
+pytest -q
+```
+
+```bash
 # Frontend type-check, bundle & dependency audit
 cd frontend
-npx tsc --noEmit && npm run build
+npx tsc --noEmit
+npm run build
 npm audit --omit=dev
 ```
 
-All 12 synthetic personas (`84` scheme evaluations) pass with `100.0%` eligibility accuracy, checklist completeness, and missing/conflict handling.
+All 12 synthetic personas (84 scheme checks) pass eligibility, checklist completeness, and missing/conflict handling checks.
 
 ---
 
@@ -237,7 +247,7 @@ sahayata-scheme-assistant/
 │   │   ├── schemas/contracts.py        # Request & response models
 │   │   ├── services/                   # AI intake, rule evaluator, DAG planner, risk scanner, benchmark
 │   │   └── main.py                     # App entrypoint, CORS & JSON 500 handler
-│   ├── tests/                          # 4 pytest suites (88 tests total)
+│   ├── tests/                          # 4 pytest suites (92 tests: 33 compliance, 19 edge, 17 persona, 23 security)
 │   ├── .env.example
 │   └── requirements.txt
 ├── data/                               # Local SQLite database (data/gw2.db, gitignored)
@@ -266,7 +276,12 @@ sahayata-scheme-assistant/
 └── README.md
 ```
 
-**References:** Gupta, S. (2017), *"Perils of the Paperwork"* (J-PAL); Scroll.in / Artha India Research Advisors on fragmented welfare delivery and Aadhaar-seeding exclusion.
+---
+
+## References
+
+- Gupta, S. (2017), *"Perils of the Paperwork"* (J-PAL)
+- Scroll.in / Artha India Research Advisors on fragmented welfare delivery and Aadhaar-seeding exclusion
 
 ---
 

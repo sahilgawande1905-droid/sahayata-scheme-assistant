@@ -2,7 +2,7 @@
 
 **Audit Date:** 2026-12-30  
 **Scope:** End-to-end verification of `backend/`, `frontend/`, SQLite persistence (`data/gw2.db`), AI language integration, and documentation.  
-**Overall Status:** **VERIFIED (`88/88` pytest passed, `10/10` live browser flows passed, `0` npm runtime vulnerabilities)**
+**Overall Status:** **VERIFIED (`92/92` pytest passed, `10/10` live browser flows passed, `0` npm runtime vulnerabilities)**
 
 ---
 
@@ -20,7 +20,7 @@ Sahayata Guide enforces strict neuro-symbolic separation across its entire stack
 | Verification Area | Scope & Coverage | Status |
 | :--- | :--- | :---: |
 | **Synthetic Persona Benchmark (`tests/test_personas.py`)** | `17` tests covering all `12` synthetic personas (`84` scheme-level checks across all `7` schemes): `100.0%` eligibility accuracy, `100.0%` checklist completeness, `100.0%` uncertain/conflict handling | **PASS** |
-| **Strict Compliance & Boundary Audit (`tests/test_compliance_audit.py`)** | `29` tests covering numeric boundaries, missing vs. `false` vs. `null`, state domicile filtering, multi-conflict detection, near-miss gaps, discretionary flags, DAG critical path, Hindi/Marathi/Hinglish fallbacks, `confirmed` gate, and disclaimer checks | **PASS** |
+| **Strict Compliance & Boundary Audit (`tests/test_compliance_audit.py`)** | `33` tests covering numeric boundaries, missing vs. `false` vs. `null`, state domicile filtering, multi-conflict detection, near-miss gaps, discretionary flags, DAG critical path & cross-office topological ordering, word-boundary regexes, `<citizen_input>` stripping, promise-phrase filtering with negated-disclaimer preservation, `X-Session-Token` readiness enforcement, and disclaimer checks | **PASS** |
 | **Edge Cases & Regression (`tests/test_edge_cases.py`)** | `19` tests covering exact boundaries, DAG cycle detection, hyphenated ages, income formats, Devanagari state extraction, housing/Gram Sabha negations, and offline/mocked LLM modes | **PASS** |
 | **Security, SoC & AI Safety (`tests/test_security_audit.py`)** | `23` adversarial tests covering `extra="forbid"`, `StrictBool` gate, `session_id`/`doc_id` regex bounds, `X-Session-Token` ownership guards, SQLi parameterization, `redact_pii()`, `<citizen_input>` prompt isolation, XSS/promise-word sanitization, and JSON `500` handling | **PASS** |
 | **Frontend Build & Dependency Audit** | `npx tsc --noEmit` (`exit 0`), `npm run build` (`59` modules bundled, `exit 0`), `npm audit --omit=dev` (`0` vulnerabilities) | **PASS** |
@@ -46,7 +46,9 @@ Executed against live FastAPI (`127.0.0.1:8000`) and Vite (`127.0.0.1:5173`) usi
 
 ## 4. Data, Persistence & Hygiene Verification
 
-- **Single SQLite Database (`data/gw2.db`):** Path resolves independently of working directory via `backend/app/core/config.py`; `PRAGMA foreign_keys = ON;` enforced on every connection across all `6` tables (`schemes`, `documents_dag`, `citizen_sessions`, `readiness_tracker`, `synthetic_application_records`, `eval_runs`).
+- **Single SQLite Database (`data/gw2.db`):** Path resolves independently of working directory via `backend/app/core/config.py`; `PRAGMA journal_mode = WAL;`, `PRAGMA busy_timeout = 5000;`, and `PRAGMA foreign_keys = ON;` enforced on every connection across all `6` tables (`schemes`, `documents_dag`, `citizen_sessions`, `readiness_tracker`, `synthetic_application_records`, `eval_runs`). SQLite connections close before `await`ing external LLM calls, and `POST /api/readiness/dag` / `PATCH /api/readiness/{session_id}/{doc_id}` enforce per-session `X-Session-Token` ownership (`403` on mismatch).
+- **Verified Hardening Controls:** Non-boolean conflict clearing in `HelperConsole.tsx` uses `null` (avoiding `422` errors); `Step2ConfirmDetails.tsx` surfaces `follow_up_questions`, highlights all `missing_fields`, syncs all 33 Indian states/UTs, and accepts decimal `attendance_pct`; `Step3SchemeMatches.tsx` renders `effective_date` and citations on all 4 card types and falls back to `INCOMPLETE` schemes rather than an arbitrary `slice(0, 2)` subset; `Step4VisitPlan.tsx` and `HelperConsole.tsx` enforce high-contrast `@media print` layouts; and `0` local filesystem paths appear in tracked files.
 - **Idempotent Benchmark Endpoint:** `GET /api/eval/benchmark?run=false` reads the latest `eval_runs` row without inserting duplicate rows.
 - **Model Migration:** Upgraded from retired `google:gemini-2.5-flash` (`404 NOT_FOUND` as of `2026-12-01`) to `google:gemini-3.5-flash-lite` via `GEMINI_MODEL`.
 - **Git & Secret Hygiene:** `.gitignore` excludes `.env`, `*.db`, `.venv/`, `node_modules/`, and `dist/`; `backend/.env.example` and `frontend/.env.example` hold safe placeholders only.
+- **Scope Caveats:** Seeded scheme titles/rules remain synthetic snapshots, `hi`/`mr` rule-level explanations depend on `translate_verdicts()` (template fallback adds localized status headers while preserving English rule text when offline), and multi-user production controls (DB repository extraction, auth/RBAC, rate limiting) are tracked as deferred in `docs/SECURITY_SOC_AUDIT.md`.

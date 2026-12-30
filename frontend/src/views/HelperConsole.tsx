@@ -89,7 +89,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
 
   const handleResolveConflict = async (fieldToClear: string) => {
     if (!detail?.confirmed_profile) return;
-    const updated = { ...detail.confirmed_profile, [fieldToClear]: false };
+    const updated = { ...detail.confirmed_profile, [fieldToClear]: null };
     setError(null);
     setPendingCopyProfile(null);
     try {
@@ -159,7 +159,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
           <h1 className="font-headline text-display-lg text-primary">{t('helperTitle')}</h1>
           <p className="font-body text-body-md text-on-surface-subtle">{t('helperSubtext')}</p>
         </div>
-        <div className="flex items-center gap-sm">
+        <div className="flex items-center gap-sm no-print">
           <span className="px-md py-xs rounded-full bg-surface-subtle text-on-surface-subtle border border-outline-subtle font-label text-label-sm">
             {t('helperAudienceBadge')}
           </span>
@@ -184,7 +184,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg items-start">
         {/* Left Sidebar: Saved Citizen Cases */}
-        <aside className="lg:col-span-4 bg-surface-card border border-outline-subtle rounded-lg p-md shadow-sm flex flex-col gap-sm">
+        <aside className="lg:col-span-4 bg-surface-card border border-outline-subtle rounded-lg p-md shadow-sm flex flex-col gap-sm no-print">
           <h2 className="font-title text-title-md text-on-surface px-sm py-xs">
             {t('savedCasesTitle', { count: sessions.length })}
           </h2>
@@ -242,7 +242,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
               {pendingCopyProfile && (
                 <div
                   role="status"
-                  className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border flex flex-col gap-sm"
+                  className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border flex flex-col gap-sm no-print"
                 >
                   <p className="font-body text-body-sm">{t('lockedCaseNotice')}</p>
                   <div>
@@ -286,7 +286,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                             <button
                               type="button"
                               onClick={() => void handleResolveConflict(cf.field_b)}
-                              className="mt-xs px-sm py-xs rounded-sm bg-primary text-on-primary font-label text-label-sm"
+                              className="mt-xs px-sm py-xs rounded-sm bg-primary text-on-primary font-label text-label-sm no-print"
                             >
                               {t('keepField', { field: labelA })}
                             </button>
@@ -301,7 +301,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                             <button
                               type="button"
                               onClick={() => void handleResolveConflict(cf.field_a)}
-                              className="mt-xs px-sm py-xs rounded-sm bg-surface-subtle text-on-surface border border-outline font-label text-label-sm"
+                              className="mt-xs px-sm py-xs rounded-sm bg-surface-subtle text-on-surface border border-outline font-label text-label-sm no-print"
                             >
                               {t('keepField', { field: labelB })}
                             </button>
@@ -316,7 +316,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
               <button
                 type="button"
                 onClick={() => onResumeInWizard(detail)}
-                className="px-lg py-sm rounded-md bg-primary text-on-primary font-label text-label-md hover:opacity-95"
+                className="px-lg py-sm rounded-md bg-primary text-on-primary font-label text-label-md hover:opacity-95 no-print"
               >
                 {t('openInReviewGate')}
               </button>

@@ -1,6 +1,6 @@
 # API Contract
 
-- **Base URL:** `http://127.0.0.1:8000` (Vite dev server proxies `/api` from `http://localhost:5173`)
+- **Base URL:** `http://127.0.0.1:8000` (Vite dev server proxies `/api` from `http://localhost:5173`; frontend `client.ts` enforces a 20-second `AbortController` timeout per request)
 - **Content-Type:** `application/json`
 - **Mandatory Disclaimer:** Every response includes `"disclaimer": "Guidance only - not a guarantee of official approval."`
 - **Strict Validation Rules (`422 Unprocessable Entity` on violation):**
@@ -13,10 +13,12 @@
   - List caps: `scheme_ids` (`max_length=25` on `EvaluateRequest`; `min_length=1`, `max_length=25` on `ReadinessDagRequest`), `already_held_doc_ids` (`max_length=50`), `expired_certificates` (`max_length=25`).
   - `CitizenProfileStrict` field bounds: `age` (`0..120`, `StrictInt`), `annual_income_inr` (`>= 0`), `attendance_pct` (`0..100`), `income_cert_days_old` (`>= 0`), `state` (`max_length=64`), `bank_account_status` (`max_length=32`). String numbers (e.g. `"45000"`) are rejected.
 - **Session Ownership Header (`X-Session-Token`):**
-  - `POST /api/intake/extract` and `POST /api/evaluate` mint/return an `X-Session-Token` response header.
-  - Callers must pass `X-Session-Token` when modifying an already-confirmed session (`is_profile_confirmed == 1`):
+  - `POST /api/intake/extract`, `POST /api/evaluate`, and `POST /api/readiness/dag` (when creating a new or tokenless session) mint and return an `X-Session-Token` response header.
+  - `POST /api/intake/extract` does **not** echo `X-Session-Token` or overwrite stored draft data if an unauthenticated caller targets an existing draft session that already has a `session_token`.
+  - All token comparisons use constant-time `secrets.compare_digest`. Callers must pass `X-Session-Token` when modifying an already-confirmed session (`is_profile_confirmed == 1`) or an existing token-protected readiness checklist:
     - `POST /api/intake/extract` returns **`403 Forbidden`** if the session is already confirmed and `X-Session-Token` is missing/mismatched.
     - `POST /api/evaluate` returns **`409 Conflict`** if the session is already confirmed, `confirmed_profile` differs from the stored `confirmed_profile_json`, and `X-Session-Token` is missing/mismatched.
+    - `POST /api/readiness/dag` and `PATCH /api/readiness/{session_id}/{doc_id}` return **`403 Forbidden`** if the target session already has a `session_token` in SQLite and `X-Session-Token` is missing/mismatched.
 - **Standard Error Payloads:**
   - `4xx` errors:
     ```json
@@ -93,7 +95,7 @@ Scrubs PII via `redact_pii()`, then extracts structured citizen profile attribut
       "previous_value": 45000,
       "new_value": 250000,
       "source_turn": "current_input",
-      "reason": "Field 'annual_income_inr' changed from '45000' to '250000'."
+      "reason": "Reported annual family income changed from '45000' to '250000'."
     }
   ],
   "ai_mode": "gemini",
@@ -174,15 +176,15 @@ Runs the **deterministic 4-state rule engine** and pre-submission risk scanner a
 ---
 
 ## 3. `POST /api/readiness/dag`
-Computes a deduplicated, office-grouped document readiness plan and **critical-path wait time** using `NetworkX`.
+Computes a deduplicated, prerequisite-ordered multi-phase document readiness plan and **critical-path wait time** using `NetworkX`.
 - **Request:** `{"session_id": "...", "scheme_ids": ["IGNWPS", ...], "already_held_doc_ids": []}`.
-- **Validation & Persistence:** Rejects empty or unknown `scheme_ids` with `422 Unprocessable Entity`. Ensures a parent `citizen_sessions` row exists with `is_profile_confirmed = 0` (`INSERT OR IGNORE`) and preserves existing `status` and `is_completed` flags in `readiness_tracker`.
-- **Response (`200 OK`, `ReadinessDagResponse`):**
+- **Validation & Persistence:** Rejects empty or unknown `scheme_ids` with `422 Unprocessable Entity`. Enforces `X-Session-Token` (`403 Forbidden` on mismatch if the session already has a stored `session_token`), or inserts/updates `citizen_sessions` (`is_profile_confirmed = 0`) with a newly minted `session_token` returned in the `X-Session-Token` response header. Preserves existing `status` and `is_completed` flags in `readiness_tracker`.
+- **Response (`200 OK`, `ReadinessDagResponse`, includes `X-Session-Token` header):**
   - `session_id` (`string`)
   - `total_unique_docs` (`int`)
   - `critical_path_days` (`int`)
   - `critical_path_doc_ids` (`list[string]`)
-  - `office_groups`: `[{issuing_office, docs: [{doc_id, name, avg_wait_days, fees_inr, prerequisites, status, required_by_schemes}]}]`
+  - `office_groups`: `[{issuing_office, docs: [{doc_id, name, avg_wait_days, fees_inr, prerequisites, status, required_by_schemes}]}]` (ordered into sequential office visit phases so prerequisites strictly precede dependents across and within offices)
   - `dag_nodes`: `[{doc_id, name, avg_wait_days, held}]`
   - `dag_edges`: `[{"from": "<prereq_doc_id>", "to": "<doc_id>"}]`
   - `disclaimer` (`string`)
@@ -192,8 +194,8 @@ Computes a deduplicated, office-grouped document readiness plan and **critical-p
 ## 4. Session & Checklist Persistence Endpoints
 - `GET /api/sessions?limit=25` (`limit` `1..100`): Lists recent sessions (`{sessions: [{session_id, mode, language, is_profile_confirmed, created_at, updated_at}], disclaimer}`).
 - `GET /api/sessions/{session_id}`: Returns `{session_id, mode, language, raw_input_text, extracted_profile, confirmed_profile, is_profile_confirmed, evaluation_results, created_at, updated_at, disclaimer}` (`404` if missing).
-- `GET /api/readiness/{session_id}`: Returns `{session_id, total_docs, completed_docs, completion_pct, documents: [{doc_id, name, issuing_office, avg_wait_days, status, is_completed, selected_scheme_ids, updated_at}], risk_warnings, disclaimer}` (`404` if session or checklist missing).
-- `PATCH /api/readiness/{session_id}/{doc_id}`: Request `{"is_completed": true, "status": "OBTAINED"}` (optional `status`: `"PENDING" | "IN_PROGRESS" | "OBTAINED" | "BLOCKED"`). Returns `{session_id, doc_id, status, is_completed, updated_at, disclaimer}` (`404` if missing or invalid `doc_id`).
+- `GET /api/readiness/{session_id}`: Returns `{session_id, total_docs, completed_docs, completion_pct, documents: [{doc_id, name, issuing_office, avg_wait_days, status, is_completed, selected_scheme_ids, updated_at}], risk_warnings, disclaimer}` with `documents` ordered topologically (`sort_tracked_docs_topologically`) so prerequisites precede dependents (`404` if session or checklist missing).
+- `PATCH /api/readiness/{session_id}/{doc_id}`: Request `{"is_completed": true, "status": "OBTAINED"}` (optional `status`: `"PENDING" | "IN_PROGRESS" | "OBTAINED" | "BLOCKED"`). Requires `X-Session-Token` (`403` on mismatch when the session has a stored token). Returns `{session_id, doc_id, status, is_completed, updated_at, disclaimer}` (`404` if missing or invalid `doc_id`).
 
 ---
 

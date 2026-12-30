@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TriToggle } from '../components/TriToggle';
 import type {
@@ -9,21 +9,43 @@ import type {
   Occupation,
   SocialCategory,
 } from '../types/api';
-import { formatFieldValue, getFieldLabel } from '../utils/labels';
+import { formatFieldValue, formatPlainLanguageText, getFieldLabel } from '../utils/labels';
 
 const INDIAN_STATES = [
   '',
-  'Maharashtra',
-  'Karnataka',
-  'Madhya Pradesh',
-  'Uttar Pradesh',
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chhattisgarh',
+  'Goa',
   'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Punjab',
   'Rajasthan',
+  'Sikkim',
   'Tamil Nadu',
   'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
   'West Bengal',
-  'Bihar',
   'Delhi',
+  'Jammu and Kashmir',
+  'Ladakh',
+  'Puducherry',
+  'Chandigarh',
 ];
 
 interface Step2ConfirmDetailsProps {
@@ -31,6 +53,8 @@ interface Step2ConfirmDetailsProps {
   onChangeProfile: (updated: Partial<CitizenProfile>) => void;
   contradictions: IntakeContradiction[];
   onDismissContradiction: (field: string, chosenValue: unknown) => void;
+  followUpQuestions: string[];
+  missingFields: string[];
   aiMode: 'gemini' | 'fallback';
   onBack: () => void;
   onConfirm: () => void;
@@ -38,11 +62,22 @@ interface Step2ConfirmDetailsProps {
   error: string | null;
 }
 
+function parseAttendanceOrNull(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '.') return null;
+  if (!/^\d*(?:\.\d*)?$/.test(trimmed)) return null;
+  const n = Number.parseFloat(trimmed);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(100, Math.max(0, n));
+}
+
 export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
   profile,
   onChangeProfile,
   contradictions,
   onDismissContradiction,
+  followUpQuestions,
+  missingFields,
   aiMode,
   onBack,
   onConfirm,
@@ -50,6 +85,16 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
   error,
 }) => {
   const { t, i18n } = useTranslation();
+  const [attendanceText, setAttendanceText] = useState<string>(
+    profile.attendance_pct != null ? String(profile.attendance_pct) : ''
+  );
+
+  useEffect(() => {
+    const currentParsed = parseAttendanceOrNull(attendanceText);
+    if (profile.attendance_pct !== currentParsed) {
+      setAttendanceText(profile.attendance_pct != null ? String(profile.attendance_pct) : '');
+    }
+  }, [profile.attendance_pct]);
 
   const updateField = <K extends keyof CitizenProfile>(key: K, val: CitizenProfile[K]) => {
     onChangeProfile({ ...profile, [key]: val });
@@ -62,7 +107,25 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
     return Number.isFinite(n) ? n : null;
   };
 
-  const residenceMissing = profile.residence_type == null;
+  const isFieldMissing = (field: keyof CitizenProfile): boolean =>
+    (missingFields.includes(field) || field === 'residence_type') && profile[field] == null;
+
+  const missingBadge = (field: keyof CitizenProfile) =>
+    isFieldMissing(field) ? (
+      <span
+        role="status"
+        className="inline-flex items-center px-sm py-0.5 rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm"
+      >
+        {t('notAnsweredYet')}
+      </span>
+    ) : null;
+
+  const fieldHighlightClass = (field: keyof CitizenProfile) =>
+    isFieldMissing(field)
+      ? 'p-md rounded-DEFAULT bg-amber-surface border border-amber-border'
+      : '';
+
+  const residenceMissing = isFieldMissing('residence_type');
 
   return (
     <main className="flex-1 max-w-5xl w-full mx-auto px-lg py-2xl flex flex-col gap-xl">
@@ -96,10 +159,31 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
         </p>
       </section>
 
+      {followUpQuestions.length > 0 && (
+        <section
+          role="region"
+          aria-label={t('followUpTitle')}
+          className="bg-amber-surface text-on-amber-surface border border-amber-border rounded-lg p-lg flex flex-col gap-sm"
+        >
+          <div className="flex items-center gap-sm">
+            <span className="material-symbols-outlined text-title-lg shrink-0" aria-hidden="true">
+              help_outline
+            </span>
+            <h2 className="font-title text-title-md">{t('followUpTitle')}</h2>
+          </div>
+          <ul className="list-disc pl-lg flex flex-col gap-xs font-body text-body-md">
+            {followUpQuestions.map((q, idx) => (
+              <li key={idx}>{formatPlainLanguageText(q, i18n.language)}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {contradictions.map((c) => {
         const fieldLabel = getFieldLabel(c.field, i18n.language);
         const prevDisplay = formatFieldValue(c.previous_value, i18n.language);
         const nextDisplay = formatFieldValue(c.new_value, i18n.language);
+        const cleanReason = formatPlainLanguageText(c.reason, i18n.language);
         return (
           <section
             key={c.field}
@@ -115,7 +199,7 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
                   {t('quickCheckOnField', { field: fieldLabel })}
                 </span>
                 <p className="font-body text-body-md">
-                  {t('pickRightValue', { reason: c.reason })}
+                  {t('pickRightValue', { reason: cleanReason })}
                 </p>
               </div>
             </div>
@@ -145,8 +229,11 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
           <h2 className="font-headline text-headline-md text-on-surface">{t('aboutYou')}</h2>
         </header>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
-          <label className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">{t('ageLabel')}</span>
+          <label className={`flex flex-col gap-xs ${fieldHighlightClass('age')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">{t('ageLabel')}</span>
+              {missingBadge('age')}
+            </div>
             <input
               type="text"
               inputMode="numeric"
@@ -157,8 +244,11 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </label>
 
-          <label className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">{t('genderLabel')}</span>
+          <label className={`flex flex-col gap-xs ${fieldHighlightClass('gender')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">{t('genderLabel')}</span>
+              {missingBadge('gender')}
+            </div>
             <select
               value={profile.gender ?? ''}
               onChange={(e) =>
@@ -173,10 +263,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </select>
           </label>
 
-          <label className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('maritalStatusLabel')}
-            </span>
+          <label className={`flex flex-col gap-xs ${fieldHighlightClass('marital_status')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('maritalStatusLabel')}
+              </span>
+              {missingBadge('marital_status')}
+            </div>
             <select
               value={profile.marital_status ?? ''}
               onChange={(e) =>
@@ -192,10 +285,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </select>
           </label>
 
-          <label className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('occupationLabel')}
-            </span>
+          <label className={`flex flex-col gap-xs ${fieldHighlightClass('occupation')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('occupationLabel')}
+              </span>
+              {missingBadge('occupation')}
+            </div>
             <select
               value={profile.occupation ?? ''}
               onChange={(e) =>
@@ -212,10 +308,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </select>
           </label>
 
-          <label className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('socialCategoryLabel')}
-            </span>
+          <label className={`flex flex-col gap-xs ${fieldHighlightClass('social_category')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('socialCategoryLabel')}
+              </span>
+              {missingBadge('social_category')}
+            </div>
             <select
               value={profile.social_category ?? ''}
               onChange={(e) =>
@@ -232,8 +331,11 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </select>
           </label>
 
-          <div className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">{t('bplQuestion')}</span>
+          <div className={`flex flex-col gap-xs ${fieldHighlightClass('bpl_card_holder')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">{t('bplQuestion')}</span>
+              {missingBadge('bpl_card_holder')}
+            </div>
             <TriToggle
               label={t('bplCardAria')}
               value={profile.bpl_card_holder}
@@ -254,8 +356,11 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
           </h2>
         </header>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
-          <label className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">{t('stateLabel')}</span>
+          <label className={`flex flex-col gap-xs ${fieldHighlightClass('state')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">{t('stateLabel')}</span>
+              {missingBadge('state')}
+            </div>
             <select
               value={profile.state ?? ''}
               onChange={(e) => updateField('state', e.target.value || null)}
@@ -270,10 +375,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </select>
           </label>
 
-          <label className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('annualIncomeLabel')}
-            </span>
+          <label className={`flex flex-col gap-xs ${fieldHighlightClass('annual_income_inr')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('annualIncomeLabel')}
+              </span>
+              {missingBadge('annual_income_inr')}
+            </div>
             <input
               type="text"
               inputMode="numeric"
@@ -344,10 +452,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('incomeTaxQuestion')}
-            </span>
+          <div className={`flex flex-col gap-xs ${fieldHighlightClass('income_tax_payer')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('incomeTaxQuestion')}
+              </span>
+              {missingBadge('income_tax_payer')}
+            </div>
             <TriToggle
               label={t('incomeTaxAria')}
               value={profile.income_tax_payer}
@@ -358,10 +469,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </div>
 
-          <div className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('puccaHouseQuestion')}
-            </span>
+          <div className={`flex flex-col gap-xs ${fieldHighlightClass('owns_pucca_house')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('puccaHouseQuestion')}
+              </span>
+              {missingBadge('owns_pucca_house')}
+            </div>
             <TriToggle
               label={t('puccaHouseAria')}
               value={profile.owns_pucca_house}
@@ -372,10 +486,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </div>
 
-          <div className="flex flex-col gap-xs md:col-span-2">
-            <span className="font-label text-label-md text-on-surface">
-              {t('gramSabhaQuestion')}
-            </span>
+          <div className={`flex flex-col gap-xs md:col-span-2 ${fieldHighlightClass('gram_sabha_priority')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('gramSabhaQuestion')}
+              </span>
+              {missingBadge('gram_sabha_priority')}
+            </div>
             <div className="max-w-md">
               <TriToggle
                 label={t('gramSabhaAria')}
@@ -396,10 +513,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
           <h2 className="font-headline text-headline-md text-on-surface">{t('bankAndDocs')}</h2>
         </header>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
-          <div className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('aadhaarBankQuestion')}
-            </span>
+          <div className={`flex flex-col gap-xs ${fieldHighlightClass('aadhaar_bank_seeded')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('aadhaarBankQuestion')}
+              </span>
+              {missingBadge('aadhaar_bank_seeded')}
+            </div>
             <TriToggle
               label={t('aadhaarBankAria')}
               value={profile.aadhaar_bank_seeded}
@@ -410,10 +530,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </div>
 
-          <div className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('cultivableLandQuestion')}
-            </span>
+          <div className={`flex flex-col gap-xs ${fieldHighlightClass('owns_cultivable_land')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('cultivableLandQuestion')}
+              </span>
+              {missingBadge('owns_cultivable_land')}
+            </div>
             <TriToggle
               label={t('cultivableLandAria')}
               value={profile.owns_cultivable_land}
@@ -424,10 +547,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </div>
 
-          <div className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('pregnantQuestion')}
-            </span>
+          <div className={`flex flex-col gap-xs ${fieldHighlightClass('is_pregnant_or_lactating')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('pregnantQuestion')}
+              </span>
+              {missingBadge('is_pregnant_or_lactating')}
+            </div>
             <TriToggle
               label={t('pregnantAria')}
               value={profile.is_pregnant_or_lactating}
@@ -438,10 +564,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </div>
 
-          <div className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('skillCenterQuestion')}
-            </span>
+          <div className={`flex flex-col gap-xs ${fieldHighlightClass('skill_center_enrolled')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('skillCenterQuestion')}
+              </span>
+              {missingBadge('skill_center_enrolled')}
+            </div>
             <TriToggle
               label={t('skillCenterAria')}
               value={profile.skill_center_enrolled}
@@ -452,15 +581,32 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </div>
 
-          <label className="flex flex-col gap-xs">
-            <span className="font-label text-label-md text-on-surface">
-              {t('attendanceLabel')}
-            </span>
+          <label className={`flex flex-col gap-xs ${fieldHighlightClass('attendance_pct')}`}>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('attendanceLabel')}
+              </span>
+              {missingBadge('attendance_pct')}
+            </div>
             <input
               type="text"
-              inputMode="numeric"
-              value={profile.attendance_pct ?? ''}
-              onChange={(e) => updateField('attendance_pct', parseIntOrNull(e.target.value))}
+              inputMode="decimal"
+              value={attendanceText}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (raw === '' || /^\d*(?:\.\d*)?$/.test(raw)) {
+                  const parsed = parseAttendanceOrNull(raw);
+                  if (parsed !== null && Number.parseFloat(raw) > 100) {
+                    setAttendanceText('100');
+                  } else {
+                    setAttendanceText(raw);
+                  }
+                  updateField('attendance_pct', parsed);
+                }
+              }}
+              onBlur={() =>
+                setAttendanceText(profile.attendance_pct != null ? String(profile.attendance_pct) : '')
+              }
               placeholder={t('notSpecified')}
               className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md tabular-nums focus:border-primary focus:ring-2 focus:ring-primary-container"
             />

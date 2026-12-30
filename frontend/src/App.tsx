@@ -76,6 +76,8 @@ export const App: React.FC = () => {
   const [rawText, setRawText] = useState('');
   const [profile, setProfile] = useState<Partial<CitizenProfile>>({});
   const [contradictions, setContradictions] = useState<IntakeContradiction[]>([]);
+  const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
+  const [missingFields, setMissingFields] = useState<string[]>([]);
   const [aiMode, setAiMode] = useState<'gemini' | 'fallback'>('fallback');
   const [evaluations, setEvaluations] = useState<SchemeEvaluation[]>([]);
   const [riskWarnings, setRiskWarnings] = useState<RiskWarning[]>([]);
@@ -173,12 +175,15 @@ export const App: React.FC = () => {
             const fallbackSchemeIds = evals
               .filter((e) => e.status === 'ELIGIBLE')
               .map((e) => e.scheme_id);
+            const incompleteFallbackIds = evals
+              .filter((e) => e.status === 'INCOMPLETE')
+              .map((e) => e.scheme_id);
             const schemeIds =
               schemeIdSet.size > 0
                 ? Array.from(schemeIdSet)
                 : fallbackSchemeIds.length > 0
                   ? fallbackSchemeIds
-                  : evals.slice(0, 2).map((e) => e.scheme_id);
+                  : incompleteFallbackIds;
 
             if (schemeIds.length > 0) {
               const dagRes = await buildReadinessDag({
@@ -261,6 +266,8 @@ export const App: React.FC = () => {
     setRawText('');
     setProfile({});
     setContradictions([]);
+    setFollowUpQuestions([]);
+    setMissingFields([]);
     setAiMode('fallback');
     setEvaluations([]);
     setRiskWarnings([]);
@@ -284,6 +291,8 @@ export const App: React.FC = () => {
       setSessionId(res.session_id);
       setProfile(res.extracted_profile);
       setContradictions(res.contradictions);
+      setFollowUpQuestions(res.follow_up_questions ?? []);
+      setMissingFields(res.missing_fields ?? []);
       setAiMode(res.ai_mode);
       setDisclaimer(res.disclaimer);
       setStep(2);
@@ -355,11 +364,13 @@ export const App: React.FC = () => {
 
   const handleToggleDoc = async (docId: string, nextVal: boolean) => {
     if (!sessionId) return;
+    setError(null);
     setCompletedMap((prev) => ({ ...prev, [docId]: nextVal }));
     try {
       await updateReadinessDoc(sessionId, docId, nextVal);
-    } catch {
+    } catch (err) {
       setCompletedMap((prev) => ({ ...prev, [docId]: !nextVal }));
+      setError(err instanceof Error ? err.message : 'Failed to update document status');
     }
   };
 
@@ -369,6 +380,12 @@ export const App: React.FC = () => {
     setProfile(detail.confirmed_profile ?? detail.extracted_profile ?? {});
     setEvaluations(detail.evaluation_results ?? []);
     setContradictions([]);
+    setFollowUpQuestions([]);
+    setMissingFields([]);
+    setDag(null);
+    setCompletedMap({});
+    setRiskWarnings([]);
+    setError(null);
     setActiveTab('wizard');
     setStep(2);
   };
@@ -405,6 +422,8 @@ export const App: React.FC = () => {
               onChangeProfile={setProfile}
               contradictions={contradictions}
               onDismissContradiction={handleDismissContradiction}
+              followUpQuestions={followUpQuestions}
+              missingFields={missingFields}
               aiMode={aiMode}
               onBack={() => setStep(1)}
               onConfirm={() => void handleConfirmEvaluate()}
@@ -419,6 +438,7 @@ export const App: React.FC = () => {
               onBackToDetails={() => setStep(2)}
               onOpenChecklist={(ids) => void handleOpenChecklist(ids)}
               loadingDag={loading}
+              error={error}
             />
           )}
 
@@ -429,6 +449,7 @@ export const App: React.FC = () => {
               completedMap={completedMap}
               onToggleDoc={(docId, val) => void handleToggleDoc(docId, val)}
               onBack={() => setStep(3)}
+              error={error}
             />
           )}
 

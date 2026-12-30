@@ -12,7 +12,7 @@ This specification defines the architectural boundaries, deterministic evaluatio
 | **Backend** | Python + FastAPI + `NetworkX` | REST API, deterministic 4-state rule engine, document dependency DAG, deduplication, office grouping, critical-path wait times |
 | **AI Language Layer** | Gemini 3.5 Flash-Lite (`GEMINI_MODEL`) + LangGraph + PydanticAI | Plain-language Q&A, structured profile extraction, plain/local-language translation of cited results |
 | **Database** | SQLite (`data/gw2.db`) | Single local file persistence for all 6 tables (`schemes`, `documents_dag`, `citizen_sessions`, `readiness_tracker`, `synthetic_application_records`, `eval_runs`) |
-| **Testing** | `pytest` | 4 suites (`88 passed`): `test_personas.py`, `test_edge_cases.py`, `test_compliance_audit.py`, `test_security_audit.py` |
+| **Testing** | `pytest` | 4 suites (`92 passed`): `test_compliance_audit.py` (33), `test_edge_cases.py` (19), `test_personas.py` (17), `test_security_audit.py` (23) |
 
 The stack intentionally avoids external databases, ORMs that obscure SQLite DDL, vector stores, or heavy multi-agent frameworks.
 
@@ -34,13 +34,19 @@ The system enforces a hard boundary between **probabilistic language processing 
 
 ---
 
-## 3. Implemented AI & Input Sanitization Guardrails (`ai_intake.py`)
+## 3. Implemented AI, UX & Input Sanitization Guardrails
 
 - **Pre-LLM & Pre-SQLite PII Scrubbing:** `redact_pii()` deterministically masks 12-digit ID patterns (`[REDACTED_ID]`), email addresses (`[REDACTED_EMAIL]`), and 10-digit Indian mobile numbers (`[REDACTED_PHONE]`) before any text is sent to Gemini or saved to SQLite.
-- **Prompt Injection Boundaries:** Citizen text is wrapped in `<citizen_input>...</citizen_input>` delimiters and processed by zero-tool structured-output agents.
+- **Prompt Injection Boundaries:** `_strip_prompt_delimiter_tags()` iteratively strips `<citizen_input>` and `</citizen_input>` tags from untrusted user text before wrapping it in `<citizen_input>...</citizen_input>` delimiters for zero-tool structured-output agents.
+- **Word-Boundary Fallback Regexes:** `_deterministic_rule_extract()` uses `\b`-bounded regexes for `"man"`/`"male"` and `"gram"`/`"gramin"` so substrings in words such as `"permanent"`, `"many"`, `"management"`, `"program"`, and `"kilogram"` never trigger false `gender` or `residence_type` values.
 - **Schema & Output Sanitization:**
   - `_sanitize_extracted_profile()` validates extracted fields against `CitizenProfileStrict` bounds before returning or storing.
-  - `_sanitize_llm_text()` strips HTML/script tags and blocks approval-promise phrases across `en`, `hi`, and `mr` (`guaranteed`, `will be approved`, `गारंटी`, `हमी`, `नक्की मिळेल`).
+  - `_sanitize_llm_text()` strips HTML/script tags and blocks approval-promise phrases across `en`, `hi`, and `mr` (`guaranteed`, `will be approved`, `will receive`, `assured`, `sanctioned`, `गारंटी`, `हमी`, `नक्की मिळेल`, `मंजूर`, `निश्चित`, `खात्री`) while preserving negated disclaimers (`_NEGATED_DISCLAIMER_RE`, e.g. `not guaranteed`, `खात्री नाही`).
+  - Citizen-facing `contradictions[].reason` and localized fallback `plain_language_summary` strings humanize profile keys and omit raw `snake_case` identifiers and clause IDs; frontend `utils/labels.ts` formats gaps, conflicts, and Python literals (`True`, `False`, `urban`, list literals) into plain `en`/`hi`/`mr` prose.
+- **UI Completeness, Conflict Clearing & Print Contrast:**
+  - `Step2ConfirmDetails.tsx` displays `follow_up_questions`, highlights all `missing_fields`, syncs all 33 Indian states/UTs with `ai_intake.py`, and parses `attendance_pct` as a float clamped to `0..100`.
+  - `Step3SchemeMatches.tsx` renders `effective_date` and clause citations on all 4 status cards, displays conflict reasons and guidance, and falls back to `INCOMPLETE` schemes (or disables the checklist button with a note) when zero schemes are `ELIGIBLE`—never an arbitrary `slice(0, 2)` subset.
+  - `HelperConsole.tsx` clears superseded conflict fields to `null` (safe for non-boolean fields) and hides operator sidebars/controls via `.no-print`; `Step4VisitPlan.tsx` and `index.css` enforce `print:bg-white print:text-black` contrast for printable checklists.
 
 ---
 
@@ -63,7 +69,9 @@ Every scheme evaluation in `POST /api/evaluate` must be **100% deterministic** a
 3. `INCOMPLETE`: One or more required profile fields needed to evaluate a rule clause are missing (`null` / omitted). **Never guess past missing fields or default them to `False`.**
 4. `CONFLICT`: Confirmed profile facts or overlapping rule clauses produce a logical contradiction requiring human/CSC operator resolution.
 
-- **Human-in-the-Loop Gate:** Extracted profile facts from `POST /api/intake/extract` are drafts only (`is_profile_confirmed = 0`). `POST /api/evaluate` enforces `confirmed: StrictBool` (`confirmed == true`, otherwise `400 Bad Request`) and protects confirmed profiles with `X-Session-Token` (`409 Conflict` on unauthorized overwrite).
+- **Human-in-the-Loop Gate & Readiness Ownership:** Extracted profile facts from `POST /api/intake/extract` are drafts only (`is_profile_confirmed = 0`). `POST /api/evaluate` enforces `confirmed: StrictBool` (`confirmed == true`, otherwise `400 Bad Request`). All `X-Session-Token` checks use constant-time `secrets.compare_digest`: confirmed profiles return `403`/`409` on unauthorized overwrites, `POST /api/intake/extract` does not echo tokens to unauthenticated draft callers, and `POST /api/readiness/dag` and `PATCH /api/readiness/{session_id}/{doc_id}` enforce `X-Session-Token` (`403` on mismatch) when a token is stored.
+- **Topological Readiness Planning:** `dag_planner.py` orders `office_groups` into prerequisite-before-dependent visit phases (`_schedule_office_phases`) and `GET /api/readiness/{session_id}` preserves that topological order (`sort_tracked_docs_topologically`).
+- **Connection & Timeout Hygiene:** SQLite uses `WAL` mode + `busy_timeout = 5000`, backend routes close SQLite connections before `await`ing external LLM calls, and frontend `client.ts` enforces a 20-second `AbortController` timeout.
 - **Citation & Discretionary Requirements:** Every evaluated scheme includes dated rule citations (`clause_id`, `rule_text`, `effective_date`, `outcome`) and a boolean `discretionary` flag.
 
 ---

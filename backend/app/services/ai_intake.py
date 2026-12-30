@@ -24,11 +24,85 @@ _PII_PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)"
 
 _HTML_BLOCK_RE = re.compile(r"<(?:script|style)\b[^>]*>.*?</(?:script|style)>", re.IGNORECASE | re.DOTALL)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+_CITIZEN_INPUT_TAG_RE = re.compile(r"</?\s*citizen_input\b[^>]*>", re.IGNORECASE)
 _PROMISE_PHRASE_RE = re.compile(
-    r"(?:100%\s*guaranteed|guaranteed(?:\s+approval)?|100%\s*eligible|will\s+be\s+approved|"
-    r"confirmed\s+eligible|गारंटी|हमी|नक्की\s+मिळेल)",
+    r"(?:100%\s*guaranteed|\bguaranteed(?:\s+approval)?\b|100%\s*eligible|\bwill\s+be\s+approved\b|"
+    r"\bwill\s+receive\b|\bassured\b|\bsanctioned\b|\bconfirmed\s+eligible\b|"
+    r"गारंटी|हमी|नक्की\s+मिळेल|मंजूर|निश्चित|खात्री)",
     re.IGNORECASE,
 )
+_NEGATED_DISCLAIMER_RE = re.compile(
+    r"(?:"
+    r"\b(?:not|no|never|cannot|can't|isn't|aren't|won't|without)\s+(?:be\s+|yet\s+|a\s+)?(?:100%\s*)?"
+    r"(?:guaranteed(?:\s+approval)?|assured|sanctioned|confirmed\s+eligible|100%\s*eligible)"
+    r"|"
+    r"(?:गारंटी|हमी|नक्की\s+मिळेल|मंजूर|निश्चित|खात्री)\s*(?:होईलच\s+असे\s+|देता\s+येत\s+)?(?:नहीं|नाही|नाहीत)"
+    r")",
+    re.IGNORECASE,
+)
+_PROMISE_OR_NEGATED_RE = re.compile(
+    rf"({_NEGATED_DISCLAIMER_RE.pattern})|({_PROMISE_PHRASE_RE.pattern})",
+    re.IGNORECASE,
+)
+
+_HUMAN_FIELD_LABELS: dict[str, str] = {
+    "age": "age",
+    "gender": "gender",
+    "marital_status": "marital status",
+    "state": "state",
+    "residence_type": "residence type",
+    "annual_income_inr": "annual family income",
+    "bpl_card_holder": "BPL ration card status",
+    "occupation": "occupation",
+    "social_category": "social category",
+    "attendance_pct": "attendance percentage",
+    "owns_pucca_house": "pucca house ownership",
+    "gram_sabha_priority": "Gram Sabha priority status",
+    "owns_cultivable_land": "cultivable land ownership",
+    "income_tax_payer": "income-tax payer status",
+    "is_pregnant_or_lactating": "pregnancy or lactating status",
+    "skill_center_enrolled": "skill center enrollment",
+    "aadhaar_bank_seeded": "Aadhaar-bank seeding status",
+    "bank_account_status": "bank account status",
+    "expired_certificates": "expired certificates",
+    "income_cert_days_old": "income certificate age",
+    "name_dob_mismatch": "name or date-of-birth mismatch",
+    "application_record_id": "application record",
+}
+_FIELD_KEY_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in sorted(_HUMAN_FIELD_LABELS, key=len, reverse=True)) + r")\b"
+)
+
+
+def _strip_prompt_delimiter_tags(text: str) -> str:
+    """Remove <citizen_input> / </citizen_input> delimiter tags from untrusted text."""
+    cleaned = text
+    while True:
+        updated = _CITIZEN_INPUT_TAG_RE.sub("", cleaned)
+        if updated == cleaned:
+            return updated
+        cleaned = updated
+
+
+def _humanize_text_field_keys(text: str) -> str:
+    """Replace raw snake_case field keys in citizen-facing text with readable labels."""
+    humanized = _FIELD_KEY_RE.sub(lambda m: _HUMAN_FIELD_LABELS[m.group(1)], text)
+    return re.sub(r"\bself_employed\b", "self-employed", humanized)
+
+
+def _format_value_for_citizen(val: Any) -> str:
+    if isinstance(val, bool):
+        return "yes" if val else "no"
+    if isinstance(val, str):
+        return val.replace("_", " ")
+    return str(val)
+
+
+def _format_contradiction_reason(field: str, previous_value: Any, new_value: Any) -> str:
+    label = _HUMAN_FIELD_LABELS.get(field, field.replace("_", " "))
+    prev_str = _format_value_for_citizen(previous_value)
+    new_str = _format_value_for_citizen(new_value)
+    return f"Reported {label} changed from '{prev_str}' to '{new_str}'."
 
 
 def redact_pii(text: str) -> str:
@@ -40,15 +114,19 @@ def redact_pii(text: str) -> str:
 
 
 def _sanitize_llm_text(text: str, *, fallback_text: str = "", max_len: int = 1000) -> str:
-    """Strip HTML/script tags and replace forbidden approval-promise phrases."""
+    """Strip HTML/script tags and replace non-negated forbidden approval-promise phrases."""
     cleaned = _HTML_BLOCK_RE.sub("", text)
     cleaned = _HTML_TAG_RE.sub("", cleaned)
     cleaned = cleaned.replace("<", "").replace(">", "").strip()
 
-    if _PROMISE_PHRASE_RE.search(cleaned):
+    unnegated = _NEGATED_DISCLAIMER_RE.sub("", cleaned)
+    if _PROMISE_PHRASE_RE.search(unnegated):
         if fallback_text:
             return fallback_text
-        cleaned = _PROMISE_PHRASE_RE.sub("guidance only (subject to official review)", cleaned)
+        cleaned = _PROMISE_OR_NEGATED_RE.sub(
+            lambda m: m.group(1) if m.group(1) is not None else "guidance only (subject to official review)",
+            cleaned,
+        )
         if MANDATORY_DISCLAIMER.lower() not in cleaned.lower():
             cleaned = f"{cleaned} ({MANDATORY_DISCLAIMER})".strip()
 
@@ -385,14 +463,14 @@ def _deterministic_rule_extract(
     if not widow_negated and any(w in text for w in ["widow", "vidhwa", "विधवा"]):
         extracted["marital_status"] = "widow"
         extracted["gender"] = "female"
-    elif any(w in text for w in ["female", "woman", "mother", "pregnant", "महिला"]):
+    elif re.search(r"\b(?:female|woman|mother|pregnant)\b", text) or "महिला" in text:
         extracted["gender"] = "female"
-    elif any(w in text for w in ["male", "man", "पुरुष"]):
+    elif re.search(r"\b(?:male|man)\b", text) or "पुरुष" in text:
         extracted["gender"] = "male"
 
-    if any(w in text for w in ["rural", "village", "gram", "gaon", "gramin", "ग्रामीण", "गांव"]):
+    if re.search(r"\b(?:rural|village|gram|gaon|gramin)\b", text) or any(w in text for w in ("ग्रामीण", "गांव")):
         extracted["residence_type"] = "rural"
-    elif any(w in text for w in ["urban", "city", "town", "शहरी"]):
+    elif re.search(r"\b(?:urban|city|town)\b", text) or "शहरी" in text:
         extracted["residence_type"] = "urban"
 
     bpl_negated = bool(
@@ -431,7 +509,7 @@ def _deterministic_rule_extract(
                 "previous_value": existing_profile[k],
                 "new_value": v,
                 "source_turn": "current_input",
-                "reason": f"Field '{k}' changed from '{existing_profile[k]}' to '{v}'.",
+                "reason": _format_contradiction_reason(k, existing_profile[k], v),
             })
         merged[k] = v
 
@@ -506,7 +584,7 @@ def _template_followups(
 
 
 async def _node_extract_facts(state: IntakeState) -> dict[str, Any]:
-    raw_text = redact_pii(state["raw_text"])
+    raw_text = _strip_prompt_delimiter_tags(redact_pii(state["raw_text"]))
     existing = state.get("existing_profile") or {}
     use_gemini = _has_valid_api_key()
 
@@ -534,7 +612,9 @@ async def _node_extract_facts(state: IntakeState) -> dict[str, Any]:
                         "previous_value": item["previous_value"],
                         "new_value": item["new_value"],
                         "source_turn": str(item["source_turn"]),
-                        "reason": _sanitize_llm_text(str(item["reason"]), max_len=300),
+                        "reason": _humanize_text_field_keys(
+                            _sanitize_llm_text(str(item["reason"]), max_len=300)
+                        ),
                     })
                 else:
                     contradictions.append({
@@ -542,7 +622,9 @@ async def _node_extract_facts(state: IntakeState) -> dict[str, Any]:
                         "previous_value": None,
                         "new_value": None,
                         "source_turn": "current_input",
-                        "reason": _sanitize_llm_text(str(item), max_len=300),
+                        "reason": _humanize_text_field_keys(
+                            _sanitize_llm_text(str(item), max_len=300)
+                        ),
                     })
             allowed_fields = set(CitizenProfileStrict.model_fields.keys())
             merged = dict(existing)
@@ -557,7 +639,7 @@ async def _node_extract_facts(state: IntakeState) -> dict[str, Any]:
                                 "previous_value": existing[k],
                                 "new_value": v,
                                 "source_turn": "current_input",
-                                "reason": f"Field '{k}' changed from '{existing[k]}' to '{v}'.",
+                                "reason": _format_contradiction_reason(k, existing[k], v),
                             })
                     merged[k] = v
             sanitized_merged = _sanitize_extracted_profile(merged)
@@ -693,16 +775,11 @@ def _template_translate_evaluations(
     translated: list[dict[str, Any]] = []
     for ev in evaluations:
         ev_copy = dict(ev)
-        clause_ids = ", ".join(c["clause_id"] for c in ev.get("citations", []))
         st_local = status_labels[language].get(ev["status"], ev["status"])
-        if language == "hi":
-            ev_copy["plain_language_summary"] = (
-                f"[{st_local}] {ev['scheme_name']} (नियम: {clause_ids}) — {ev['plain_language_summary']}"
-            )
-        else:
-            ev_copy["plain_language_summary"] = (
-                f"[{st_local}] {ev['scheme_name']} (नियम: {clause_ids}) — {ev['plain_language_summary']}"
-            )
+        humanized_summary = _humanize_text_field_keys(ev["plain_language_summary"])
+        ev_copy["plain_language_summary"] = (
+            f"[{st_local}] {ev['scheme_name']} — {humanized_summary}"
+        )
         translated.append(ev_copy)
     return translated
 

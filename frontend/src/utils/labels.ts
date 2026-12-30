@@ -132,6 +132,7 @@ const VALUE_LABELS: Record<string, LocalizedText> = {
   student: { en: 'Student', hi: 'छात्र / छात्रा', mr: 'विद्यार्थी' },
   self_employed: { en: 'Self-Employed', hi: 'स्वरोज़गार', mr: 'स्वयंरोजगार' },
   salaried: { en: 'Salaried', hi: 'वेतनभोगी', mr: 'पगारदार' },
+  general: { en: 'General', hi: 'सामान्य', mr: 'सर्वसाधारण' },
 };
 
 const OUTCOME_LABELS: Record<string, LocalizedText> = {
@@ -182,13 +183,66 @@ export function getOutcomeLabel(outcome: string, lang?: string): string {
   return OUTCOME_LABELS[outcome]?.[code] ?? outcome;
 }
 
-/** Replace any leading raw backend field key inside backend gap text with its plain label. */
-export function formatGapSummary(gapSummary: string, field: string, lang?: string): string {
-  const label = getFieldLabel(field, lang);
-  if (gapSummary.startsWith(field)) {
-    return `${label}${gapSummary.slice(field.length)}`;
+/** Replace raw backend field keys and Python literals in explanatory text with plain language. */
+export function formatPlainLanguageText(text: string, lang?: string): string {
+  const code = normalizeLang(lang);
+  let out = text;
+
+  // Replace quoted or unquoted `field=value` pairs (e.g. 'is_pregnant_or_lactating=True')
+  out = out.replace(
+    /'?([a-z][a-z0-9_]*)=([A-Za-z0-9_.-]+)'?/g,
+    (_m, field: string, rawVal: string) =>
+      `${getFieldLabel(field, lang)}: ${formatFieldValue(rawVal, lang)}`
+  );
+
+  // Replace Python list literals like ['SC', 'ST', 'OBC', 'EWS']
+  out = out.replace(/\[([^\[\]]+)\]/g, (_m, inner: string) => {
+    const parts = inner
+      .split(',')
+      .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
+      .filter(Boolean)
+      .map((item) => formatFieldValue(item, lang));
+    if (parts.length <= 1) return parts.join('');
+    const conj = code === 'hi' ? 'या' : code === 'mr' ? 'किंवा' : 'or';
+    return `${parts.slice(0, -1).join(', ')}, ${conj} ${parts[parts.length - 1]}`;
+  });
+
+  // Replace all known snake_case field keys longest-first
+  const sortedKeys = Object.keys(FIELD_LABELS).sort((a, b) => b.length - a.length);
+  if (sortedKeys.length > 0) {
+    const keyRe = new RegExp(`\\b(${sortedKeys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'g');
+    out = out.replace(keyRe, (k) => getFieldLabel(k, lang));
   }
-  return gapSummary.split(field).join(label);
+
+  // Replace quoted Python/enum literals like 'True', 'False', 'urban', 'rural', 'self_employed', 'GENERAL'
+  out = out.replace(/'([^']+)'/g, (_m, inner: string) => {
+    const lower = inner.toLowerCase();
+    if (VALUE_LABELS[lower]) {
+      return VALUE_LABELS[lower][code];
+    }
+    if (/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(inner)) {
+      return humanizeKey(inner);
+    }
+    return inner;
+  });
+
+  // Catch any remaining unquoted snake_case tokens
+  out = out.replace(/\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g, (token) => {
+    const lower = token.toLowerCase();
+    if (VALUE_LABELS[lower]) return VALUE_LABELS[lower][code];
+    return humanizeKey(token);
+  });
+
+  return out;
+}
+
+/** Replace any raw backend field key or Python literal inside backend gap text with plain language. */
+export function formatGapSummary(gapSummary: string, field: string, lang?: string): string {
+  const formatted = formatPlainLanguageText(gapSummary, lang);
+  if (field && formatted.includes(field)) {
+    return formatted.split(field).join(getFieldLabel(field, lang));
+  }
+  return formatted;
 }
 
 /** Format a synthetic sample profile identifier for display in Quality Scorecard. */

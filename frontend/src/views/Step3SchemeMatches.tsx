@@ -4,6 +4,7 @@ import type { SchemeEvaluation } from '../types/api';
 import {
   formatFieldValue,
   formatGapSummary,
+  formatPlainLanguageText,
   getFieldLabel,
   getOutcomeLabel,
 } from '../utils/labels';
@@ -13,6 +14,7 @@ interface Step3SchemeMatchesProps {
   onBackToDetails: () => void;
   onOpenChecklist: (schemeIds: string[]) => void;
   loadingDag: boolean;
+  error?: string | null;
 }
 
 export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
@@ -20,6 +22,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
   onBackToDetails,
   onOpenChecklist,
   loadingDag,
+  error,
 }) => {
   const { t, i18n } = useTranslation();
   const [expandedWhy, setExpandedWhy] = useState<Record<string, boolean>>({});
@@ -29,12 +32,64 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
   const incomplete = evaluations.filter((e) => e.status === 'INCOMPLETE');
   const conflict = evaluations.filter((e) => e.status === 'CONFLICT');
 
-  const checklistSchemeIds = (eligible.length > 0 ? eligible : evaluations.slice(0, 2)).map(
-    (s) => s.scheme_id
-  );
+  const checklistTargets = eligible.length > 0 ? eligible : incomplete;
+  const checklistSchemeIds = checklistTargets.map((s) => s.scheme_id);
+  const usingIncompleteFallback = eligible.length === 0 && incomplete.length > 0;
 
   const toggleWhy = (id: string) =>
     setExpandedWhy((prev) => ({ ...prev, [id]: !prev[id] }));
+
+  const renderCitationsBlock = (item: SchemeEvaluation) => {
+    const isOpen = Boolean(expandedWhy[item.scheme_id]);
+    if (item.citations.length === 0 && !item.source_label) return null;
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => toggleWhy(item.scheme_id)}
+          className="inline-flex items-center gap-xs text-primary font-label text-label-md hover:underline"
+        >
+          <span>{t('whyThisResult')}</span>
+          <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+            {isOpen ? 'expand_less' : 'expand_more'}
+          </span>
+        </button>
+        {isOpen && (
+          <div className="mt-sm p-md rounded-DEFAULT bg-surface-subtle text-on-surface-subtle font-body text-body-sm flex flex-col gap-sm">
+            {item.citations.map((c, idx) => (
+              <div
+                key={`${item.scheme_id}-citation-${idx}`}
+                className="flex flex-col gap-0.5"
+              >
+                <div>
+                  <span className="text-on-surface">{c.rule_text}</span> —{' '}
+                  <span className="font-label text-on-surface">
+                    {getOutcomeLabel(c.outcome, i18n.language)}
+                  </span>
+                </div>
+                <div className="text-label-sm text-on-surface-muted flex flex-wrap items-center gap-sm">
+                  <span>{t('effectiveFrom', { date: c.effective_date })}</span>
+                  <details className="inline">
+                    <summary className="cursor-pointer hover:underline inline">
+                      {t('ruleDateAndRef')}
+                    </summary>
+                    <span className="ml-xs">
+                      ({c.effective_date} • {c.clause_id})
+                    </span>
+                  </details>
+                </div>
+              </div>
+            ))}
+            {item.source_label && (
+              <div className="text-on-surface-muted pt-xs border-t border-outline-subtle">
+                {item.source_label}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <main className="flex-1 max-w-6xl w-full mx-auto px-lg py-2xl flex flex-col gap-xl">
@@ -139,7 +194,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                         </span>
                       </div>
                       <p className="font-body text-body-md text-on-surface-subtle">
-                        {item.plain_language_summary}
+                        {formatPlainLanguageText(item.plain_language_summary, i18n.language)}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-sm">
@@ -153,51 +208,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                       </span>
                     </div>
                   </div>
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => toggleWhy(item.scheme_id)}
-                      className="inline-flex items-center gap-xs text-primary font-label text-label-md hover:underline"
-                    >
-                      <span>{t('whyThisResult')}</span>
-                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                        {isOpen ? 'expand_less' : 'expand_more'}
-                      </span>
-                    </button>
-                    {isOpen && (
-                      <div className="mt-sm p-md rounded-DEFAULT bg-surface-subtle text-on-surface-subtle font-body text-body-sm flex flex-col gap-sm">
-                        {item.citations.map((c, idx) => (
-                          <div
-                            key={`${item.scheme_id}-citation-${idx}`}
-                            className="flex flex-col gap-0.5"
-                          >
-                            <div>
-                              <span className="text-on-surface">{c.rule_text}</span> —{' '}
-                              <span className="font-label text-on-surface">
-                                {getOutcomeLabel(c.outcome, i18n.language)}
-                              </span>
-                            </div>
-                            <div className="text-label-sm text-on-surface-muted flex flex-wrap items-center gap-sm">
-                              <span>{t('effectiveFrom', { date: c.effective_date })}</span>
-                              <details className="inline">
-                                <summary className="cursor-pointer hover:underline inline">
-                                  {t('ruleDateAndRef')}
-                                </summary>
-                                <span className="ml-xs">
-                                  ({c.effective_date} • {c.clause_id})
-                                </span>
-                              </details>
-                            </div>
-                          </div>
-                        ))}
-                        {item.source_label && (
-                          <div className="text-on-surface-muted pt-xs border-t border-outline-subtle">
-                            {item.source_label}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  {renderCitationsBlock(item)}
                 </article>
               );
             })}
@@ -205,7 +216,16 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
         </section>
       )}
 
-      <div className="pt-sm flex justify-end">
+      {error && (
+        <div
+          role="alert"
+          className="p-md rounded-DEFAULT bg-coral-surface text-on-coral-surface border border-coral-border font-body text-body-sm"
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="pt-sm flex flex-col items-end gap-xs">
         <button
           type="button"
           disabled={loadingDag || checklistSchemeIds.length === 0}
@@ -217,6 +237,17 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
           </span>
           <span>{loadingDag ? t('planningBtn') : t('viewChecklistBtn')}</span>
         </button>
+        {checklistSchemeIds.length === 0 ? (
+          <p className="font-body text-body-sm text-on-surface-subtle text-right">
+            {t('noChecklistSchemesNote')}
+          </p>
+        ) : (
+          usingIncompleteFallback && (
+            <p className="font-body text-body-sm text-on-surface-subtle text-right">
+              {t('incompleteChecklistNote')}
+            </p>
+          )
+        )}
       </div>
 
       {/* Need More Info & Details Don't Match */}
@@ -246,6 +277,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                   <div className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border font-body text-body-md">
                     {t('missingDetailsLine', { fields: readableMissing })}
                   </div>
+                  {renderCitationsBlock(item)}
                 </div>
                 <footer className="pt-sm border-t border-outline-subtle flex justify-end">
                   <button
@@ -280,26 +312,37 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                 {item.conflicts.map((cf, idx) => (
                   <div
                     key={idx}
-                    className="grid grid-cols-2 gap-sm p-md rounded-DEFAULT bg-coral-surface border border-coral-border text-on-coral-surface"
+                    className="flex flex-col gap-sm p-md rounded-DEFAULT bg-coral-surface border border-coral-border text-on-coral-surface"
                   >
-                    <div className="flex flex-col gap-xs">
-                      <span className="font-label text-label-sm">
-                        {getFieldLabel(cf.field_a, i18n.language)}
-                      </span>
-                      <span className="font-title text-title-md">
-                        {formatFieldValue(cf.value_a, i18n.language)}
-                      </span>
+                    <div className="grid grid-cols-2 gap-sm">
+                      <div className="flex flex-col gap-xs">
+                        <span className="font-label text-label-sm">
+                          {getFieldLabel(cf.field_a, i18n.language)}
+                        </span>
+                        <span className="font-title text-title-md">
+                          {formatFieldValue(cf.value_a, i18n.language)}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-xs border-l border-coral-border pl-md">
+                        <span className="font-label text-label-sm">
+                          {getFieldLabel(cf.field_b, i18n.language)}
+                        </span>
+                        <span className="font-title text-title-md">
+                          {formatFieldValue(cf.value_b, i18n.language)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex flex-col gap-xs border-l border-coral-border pl-md">
-                      <span className="font-label text-label-sm">
-                        {getFieldLabel(cf.field_b, i18n.language)}
-                      </span>
-                      <span className="font-title text-title-md">
-                        {formatFieldValue(cf.value_b, i18n.language)}
-                      </span>
-                    </div>
+                    {cf.reason && (
+                      <p className="font-body text-body-sm border-t border-coral-border pt-xs">
+                        {formatPlainLanguageText(cf.reason, i18n.language)}
+                      </p>
+                    )}
                   </div>
                 ))}
+                <p className="font-body text-body-sm text-on-surface-subtle">
+                  {t('conflictGuidance')}
+                </p>
+                {renderCitationsBlock(item)}
               </div>
               <footer className="pt-sm border-t border-outline-subtle flex justify-end">
                 <button
@@ -348,9 +391,10 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                       </div>
                     ))
                   ) : (
-                    <div>{item.plain_language_summary}</div>
+                    <div>{formatPlainLanguageText(item.plain_language_summary, i18n.language)}</div>
                   )}
                 </div>
+                {renderCitationsBlock(item)}
               </article>
             ))}
           </div>

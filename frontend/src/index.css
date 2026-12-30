@@ -35,4 +35,9 @@ body {
   .print-break-inside-avoid {
     break-inside: avoid;
   }
+  .bg-primary.text-on-primary {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    border: 1px solid #000000 !important;
+  }
 }

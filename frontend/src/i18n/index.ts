@@ -44,6 +44,7 @@ const resources = {
       quickCheckOnField: 'Quick check on {{field}}',
       pickRightValue: '{{reason}} Please pick the right value.',
       useValue: 'Use {{value}}',
+      followUpTitle: 'Questions to help complete your details',
       aboutYou: 'About You',
       ageLabel: 'Your age (years)',
       notSpecified: 'Not specified',
@@ -118,6 +119,12 @@ const resources = {
       ruleDateAndRef: 'Rule date & reference',
       planningBtn: 'Planning...',
       viewChecklistBtn: 'View My Office & Document Checklist',
+      noChecklistSchemesNote:
+        'No eligible or incomplete schemes are ready for a document checklist yet. Update your details to check more schemes.',
+      incompleteChecklistNote:
+        'No schemes matched completely yet — checklist covers schemes that need more information.',
+      conflictGuidance:
+        'Please update one of the conflicting details in Step 2 so we can re-check this scheme.',
       missingDetailsLine: 'Missing details: {{fields}}',
       answerNow: 'Answer Now',
       updateDetail: 'Update Detail',
@@ -239,6 +246,7 @@ const resources = {
       quickCheckOnField: '{{field}} की त्वरित जांच',
       pickRightValue: '{{reason}} कृपया सही जानकारी चुनें।',
       useValue: '{{value}} चुनें',
+      followUpTitle: 'अपना विवरण पूरा करने के लिए कुछ प्रश्न',
       aboutYou: 'आपके बारे में',
       ageLabel: 'आपकी उम्र (वर्ष)',
       notSpecified: 'बताया नहीं गया',
@@ -313,6 +321,12 @@ const resources = {
       ruleDateAndRef: 'नियम तिथि और संदर्भ',
       planningBtn: 'योजना बनाई जा रही है...',
       viewChecklistBtn: 'दस्तावेज़ और कार्यालय सूची देखें',
+      noChecklistSchemesNote:
+        'अभी दस्तावेज़ सूची के लिए कोई पात्र या अधूरी योजना उपलब्ध नहीं है। अधिक योजनाएँ देखने के लिए अपना विवरण अपडेट करें।',
+      incompleteChecklistNote:
+        'अभी कोई योजना पूरी तरह मेल नहीं खाई — सूची उन योजनाओं के लिए है जिनमें अधिक जानकारी चाहिए।',
+      conflictGuidance:
+        'कृपया चरण 2 में विरोधाभासी विवरण सुधारें ताकि हम इस योजना की फिर से जांच कर सकें।',
       missingDetailsLine: 'अधूरा विवरण: {{fields}}',
       answerNow: 'अभी उत्तर दें',
       updateDetail: 'विवरण सुधारें',
@@ -433,6 +447,7 @@ const resources = {
       quickCheckOnField: '{{field}} बद्दल त्वरित तपासणी',
       pickRightValue: '{{reason}} कृपया योग्य पर्याय निवडा.',
       useValue: '{{value}} वापरा',
+      followUpTitle: 'तुमचा तपशील पूर्ण करण्यासाठी काही प्रश्न',
       aboutYou: 'तुमच्याबद्दल',
       ageLabel: 'तुमचे वय (वर्षे)',
       notSpecified: 'दिलेले नाही',
@@ -507,6 +522,12 @@ const resources = {
       ruleDateAndRef: 'नियम तारीख आणि संदर्भ',
       planningBtn: 'नियोजन सुरू आहे...',
       viewChecklistBtn: 'कार्यालय आणि कागदपत्र यादी पहा',
+      noChecklistSchemesNote:
+        'सध्या कागदपत्र यादीसाठी कोणतीही पात्र किंवा अपूर्ण योजना उपलब्ध नाही. अधिक योजना पाहण्यासाठी तुमचा तपशील अपडेट करा.',
+      incompleteChecklistNote:
+        'सध्या कोणतीही योजना पूर्णपणे जुळली नाही — यादी अधिक माहिती आवश्यक असलेल्या योजनांसाठी आहे.',
+      conflictGuidance:
+        'कृपया पायरी 2 मधील परस्परविरोधी तपशील दुरुस्त करा जेणेकरून आम्ही ही योजना पुन्हा तपासू शकू.',
       missingDetailsLine: 'अपूर्ण तपशील: {{fields}}',
       answerNow: 'आता उत्तर द्या',
       updateDetail: 'तपशील दुरुस्त करा',

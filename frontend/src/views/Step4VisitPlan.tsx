@@ -8,6 +8,7 @@ interface Step4VisitPlanProps {
   completedMap: Record<string, boolean>;
   onToggleDoc: (docId: string, nextVal: boolean) => void;
   onBack: () => void;
+  error?: string | null;
 }
 
 export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
@@ -16,6 +17,7 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
   completedMap,
   onToggleDoc,
   onBack,
+  error,
 }) => {
   const { t } = useTranslation();
 
@@ -53,7 +55,7 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
         <h1 className="font-headline text-display-lg text-primary text-balance">
           {t('visitPlanHeadline')}
         </h1>
-        <div className="p-lg rounded-lg bg-primary text-on-primary flex flex-wrap items-center justify-between gap-md">
+        <div className="p-lg rounded-lg bg-primary text-on-primary print:bg-white print:text-black print:border print:border-black flex flex-wrap items-center justify-between gap-md">
           <span className="font-title text-title-lg tabular-nums">
             {t('visitPlanSummary', {
               count: dag.total_unique_docs,
@@ -63,6 +65,15 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
           </span>
         </div>
       </section>
+
+      {error && (
+        <div
+          role="alert"
+          className="p-md rounded-DEFAULT bg-coral-surface text-on-coral-surface border border-coral-border font-body text-body-sm no-print"
+        >
+          {error}
+        </div>
+      )}
 
       {riskWarnings.length > 0 && (
         <section
@@ -83,9 +94,9 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
         </section>
       )}
 
-      {dag.office_groups.map((group) => (
+      {dag.office_groups.map((group, groupIdx) => (
         <section
-          key={group.issuing_office}
+          key={`${group.issuing_office}-${groupIdx}`}
           className="bg-surface-card border border-outline-subtle rounded-lg p-xl shadow-sm flex flex-col gap-lg print-break-inside-avoid"
         >
           <header className="flex flex-wrap items-center justify-between gap-md border-b border-outline-subtle pb-md">

@@ -23,7 +23,7 @@ from app.schemas.contracts import (
 )
 from app.services.ai_intake import redact_pii, run_intake_pipeline, translate_verdicts
 from app.services.benchmark_runner import run_synthetic_benchmark
-from app.services.dag_planner import build_readiness_dag
+from app.services.dag_planner import build_readiness_dag, sort_tracked_docs_topologically
 from app.services.risk_scanner import scan_submission_risks
 from app.services.rule_evaluator import evaluate_profile
 
@@ -53,21 +53,24 @@ async def intake_extract(
             "SELECT is_profile_confirmed, session_token FROM citizen_sessions WHERE session_id = ?",
             (session_id,),
         ).fetchone()
-        if (
-            existing_row is not None
-            and existing_row["is_profile_confirmed"] == 1
-            and existing_row["session_token"] != x_session_token
-        ):
+        existing_token = existing_row["session_token"] if existing_row is not None else None
+        token_matches = bool(
+            existing_token
+            and x_session_token
+            and secrets.compare_digest(existing_token, x_session_token)
+        )
+        if existing_row is not None and existing_row["is_profile_confirmed"] == 1 and not token_matches:
             raise HTTPException(
                 status_code=403,
                 detail="Confirmed session cannot be overwritten without ownership token.",
             )
 
-        session_token = (
-            existing_row["session_token"]
-            if existing_row is not None and existing_row["session_token"]
-            else secrets.token_urlsafe(24)
+        is_unauth_existing_draft = bool(
+            existing_row is not None
+            and existing_token
+            and not token_matches
         )
+        session_token = existing_token if existing_token else secrets.token_urlsafe(24)
     finally:
         conn.close()
 
@@ -77,37 +80,39 @@ async def intake_extract(
         existing_profile=existing_dict,
     )
 
-    conn = get_connection()
-    try:
-        conn.execute(
-            """
-            INSERT INTO citizen_sessions (
-                session_id, mode, language, raw_input_text, extracted_profile_json,
-                is_profile_confirmed, session_token
-            ) VALUES (?, ?, ?, ?, ?, 0, ?)
-            ON CONFLICT(session_id) DO UPDATE SET
-                mode = excluded.mode,
-                language = excluded.language,
-                raw_input_text = excluded.raw_input_text,
-                extracted_profile_json = excluded.extracted_profile_json,
-                is_profile_confirmed = 0,
-                session_token = COALESCE(citizen_sessions.session_token, excluded.session_token),
-                updated_at = datetime('now')
-            """,
-            (
-                session_id,
-                payload.mode,
-                payload.language,
-                sanitized_raw_text,
-                json.dumps(result["extracted_profile"]),
-                session_token,
-            ),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    if not is_unauth_existing_draft:
+        conn = get_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO citizen_sessions (
+                    session_id, mode, language, raw_input_text, extracted_profile_json,
+                    is_profile_confirmed, session_token
+                ) VALUES (?, ?, ?, ?, ?, 0, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    mode = excluded.mode,
+                    language = excluded.language,
+                    raw_input_text = excluded.raw_input_text,
+                    extracted_profile_json = excluded.extracted_profile_json,
+                    is_profile_confirmed = 0,
+                    session_token = COALESCE(citizen_sessions.session_token, excluded.session_token),
+                    updated_at = datetime('now')
+                """,
+                (
+                    session_id,
+                    payload.mode,
+                    payload.language,
+                    sanitized_raw_text,
+                    json.dumps(result["extracted_profile"]),
+                    session_token,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
-    response.headers["X-Session-Token"] = session_token
+    if not is_unauth_existing_draft:
+        response.headers["X-Session-Token"] = session_token
     return IntakeExtractResponse(
         session_id=session_id,
         mode=payload.mode,
@@ -140,8 +145,13 @@ async def evaluate(
             "SELECT is_profile_confirmed, confirmed_profile_json, session_token FROM citizen_sessions WHERE session_id = ?",
             (payload.session_id,),
         ).fetchone()
+        existing_token = existing_row["session_token"] if existing_row is not None else None
+        token_ok = bool(
+            existing_token
+            and x_session_token
+            and secrets.compare_digest(existing_token, x_session_token)
+        )
         if existing_row is not None and existing_row["is_profile_confirmed"] == 1:
-            token_ok = bool(existing_row["session_token"]) and existing_row["session_token"] == x_session_token
             existing_confirmed = (
                 json.loads(existing_row["confirmed_profile_json"])
                 if existing_row["confirmed_profile_json"]
@@ -153,11 +163,7 @@ async def evaluate(
                     detail="Confirmed session profile cannot be overwritten without ownership token.",
                 )
 
-        session_token = (
-            existing_row["session_token"]
-            if existing_row is not None and existing_row["session_token"]
-            else secrets.token_urlsafe(24)
-        )
+        session_token = existing_token if existing_token else secrets.token_urlsafe(24)
 
         evaluations = evaluate_profile(
             conn,
@@ -165,8 +171,13 @@ async def evaluate(
             scheme_ids=payload.scheme_ids,
         )
         risks = scan_submission_risks(confirmed_dict, conn=conn)
-        evaluations, ai_mode = await translate_verdicts(evaluations, language=payload.language)
+    finally:
+        conn.close()
 
+    evaluations, ai_mode = await translate_verdicts(evaluations, language=payload.language)
+
+    conn = get_connection()
+    try:
         conn.execute(
             """
             INSERT INTO citizen_sessions (
@@ -195,7 +206,8 @@ async def evaluate(
     finally:
         conn.close()
 
-    response.headers["X-Session-Token"] = session_token
+    if not existing_token or token_ok:
+        response.headers["X-Session-Token"] = session_token
     return EvaluateResponse(
         session_id=payload.session_id,
         mode=payload.mode,
@@ -207,16 +219,28 @@ async def evaluate(
 
 
 @router.post("/readiness/dag", response_model=ReadinessDagResponse)
-def readiness_dag(payload: ReadinessDagRequest) -> ReadinessDagResponse:
+def readiness_dag(
+    payload: ReadinessDagRequest,
+    response: Response,
+    x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
+) -> ReadinessDagResponse:
     conn = get_connection()
     try:
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO citizen_sessions (session_id, is_profile_confirmed)
-            VALUES (?, 0)
-            """,
+        sess_row = conn.execute(
+            "SELECT session_token FROM citizen_sessions WHERE session_id = ?",
             (payload.session_id,),
-        )
+        ).fetchone()
+        existing_token = sess_row["session_token"] if sess_row is not None else None
+        if existing_token:
+            token_ok = bool(x_session_token) and secrets.compare_digest(existing_token, x_session_token)
+            if not token_ok:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Session token required or invalid for readiness checklist.",
+                )
+            session_token = existing_token
+        else:
+            session_token = secrets.token_urlsafe(24)
 
         existing_rows = conn.execute(
             "SELECT doc_id, status FROM readiness_tracker WHERE session_id = ?",
@@ -233,6 +257,24 @@ def readiness_dag(payload: ReadinessDagRequest) -> ReadinessDagResponse:
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        if sess_row is None:
+            conn.execute(
+                """
+                INSERT INTO citizen_sessions (session_id, is_profile_confirmed, session_token)
+                VALUES (?, 0, ?)
+                """,
+                (payload.session_id, session_token),
+            )
+        elif not existing_token:
+            conn.execute(
+                """
+                UPDATE citizen_sessions
+                SET session_token = ?, updated_at = datetime('now')
+                WHERE session_id = ?
+                """,
+                (session_token, payload.session_id),
+            )
 
         for group in dag_result["office_groups"]:
             for doc in group["docs"]:
@@ -260,6 +302,7 @@ def readiness_dag(payload: ReadinessDagRequest) -> ReadinessDagResponse:
     finally:
         conn.close()
 
+    response.headers["X-Session-Token"] = session_token
     return ReadinessDagResponse(
         session_id=payload.session_id,
         **dag_result,
@@ -346,13 +389,16 @@ def get_readiness_session(session_id: _SESSION_ID_PATH) -> ReadinessSessionRespo
             FROM readiness_tracker rt
             JOIN documents_dag d ON d.doc_id = rt.doc_id
             WHERE rt.session_id = ?
-            ORDER BY d.issuing_office, d.avg_wait_days, rt.doc_id
             """,
             (session_id,),
         ).fetchall()
 
         if not rows:
             raise HTTPException(status_code=404, detail=f"No readiness checklist found for session '{session_id}'.")
+
+        ordered_doc_ids = sort_tracked_docs_topologically(conn, [r["doc_id"] for r in rows])
+        order_index = {doc_id: idx for idx, doc_id in enumerate(ordered_doc_ids)}
+        rows = sorted(rows, key=lambda r: order_index.get(r["doc_id"], len(order_index)))
 
         confirmed_profile = json.loads(sess_row["confirmed_profile_json"]) if sess_row["confirmed_profile_json"] else {}
         risks = scan_submission_risks(confirmed_profile, conn=conn) if confirmed_profile else []
@@ -392,6 +438,7 @@ def update_readiness_item(
     session_id: _SESSION_ID_PATH,
     doc_id: str,
     payload: ReadinessUpdateRequest,
+    x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
 ) -> ReadinessUpdateResponse:
     if not _DOC_ID_RE.fullmatch(doc_id):
         raise HTTPException(
@@ -403,6 +450,20 @@ def update_readiness_item(
 
     conn = get_connection()
     try:
+        sess_row = conn.execute(
+            "SELECT session_token FROM citizen_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if sess_row is not None and sess_row["session_token"]:
+            token_ok = bool(x_session_token) and secrets.compare_digest(
+                sess_row["session_token"], x_session_token
+            )
+            if not token_ok:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Session token required or invalid for readiness update.",
+                )
+
         cur = conn.execute(
             """
             UPDATE readiness_tracker

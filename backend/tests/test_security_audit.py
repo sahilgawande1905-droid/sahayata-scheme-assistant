@@ -258,10 +258,12 @@ def test_readiness_refresh_preserves_is_completed(client):
         json={"session_id": sid, "scheme_ids": ["IGNWPS", "PMAY_G"]},
     )
     assert r_dag1.status_code == 200
+    token = r_dag1.headers["X-Session-Token"]
 
     r_patch = client.patch(
         f"/api/readiness/{sid}/DOC_INCOME_CERT",
         json={"is_completed": True},
+        headers={"X-Session-Token": token},
     )
     assert r_patch.status_code == 200
     assert r_patch.json()["is_completed"] is True
@@ -271,6 +273,7 @@ def test_readiness_refresh_preserves_is_completed(client):
     r_dag2 = client.post(
         "/api/readiness/dag",
         json={"session_id": sid, "scheme_ids": ["IGNWPS", "PMAY_G"]},
+        headers={"X-Session-Token": token},
     )
     assert r_dag2.status_code == 200
 
