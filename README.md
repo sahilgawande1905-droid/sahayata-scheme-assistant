@@ -78,38 +78,38 @@ flowchart TB
 ```mermaid
 sequenceDiagram
     actor User as Citizen / Helper
-    participant UI as React Frontend (Vite)
-    participant API as FastAPI Backend
-    participant AI as AI Language Layer
-    participant Core as Symbolic Core (Rules, Risk, NetworkX)
-    participant DB as SQLite (data/gw2.db)
+    participant UI as Web App
+    participant API as Backend API
+    participant AI as AI Layer
+    participant Core as Rules & Planner
+    participant DB as Database
 
-    User->>UI: Enter plain-language story (en / hi / mr)
-    UI->>API: POST /api/intake/extract
-    API->>AI: redact_pii() + delimited citizen_input extraction
-    AI-->>API: Draft profile, missing_fields, contradictions
-    API->>DB: Save draft (is_profile_confirmed = 0) + mint X-Session-Token
-    API-->>UI: 200 OK + X-Session-Token (saved to localStorage)
+    User->>UI: Enter situation (EN / HI / MR)
+    UI->>API: Submit intake story
+    API->>AI: Mask PII & extract profile
+    AI-->>API: Draft profile, missing info & conflicts
+    API->>DB: Save draft & session token
+    API-->>UI: Return draft profile
 
-    User->>UI: Review, edit & confirm details (Step 2 Gate)
-    UI->>API: POST /api/evaluate (confirmed: true + X-Session-Token)
-    API->>Core: Evaluate 7 schemes + scan_submission_risks()
-    Core-->>API: 4-state verdicts, citations, near-miss gaps, risk_warnings
-    API->>AI: translate_verdicts() - summary text only, verdicts immutable
-    API->>DB: Persist confirmed profile & evaluations (is_profile_confirmed = 1)
-    API-->>UI: 200 OK + Step 3 matched schemes
+    User->>UI: Review, edit & confirm details
+    UI->>API: Confirm profile & request check
+    API->>Core: Check rules & scan submission risks
+    Core-->>API: Verdicts, citations, gaps & risk flags
+    API->>AI: Translate summaries (verdicts locked)
+    API->>DB: Save confirmed profile & results
+    API-->>UI: Return matched schemes
 
-    User->>UI: Open Office & Document Checklist (Step 4)
-    UI->>API: POST /api/readiness/dag
-    API->>Core: NetworkX dedup, office grouping & critical-path DP
-    API->>DB: Upsert readiness_tracker (preserving is_completed)
-    API-->>UI: 200 OK + office_groups & critical_path_days
+    User->>UI: Open document checklist
+    UI->>API: Request readiness plan
+    API->>Core: Deduplicate docs & order offices
+    API->>DB: Save checklist (keep progress)
+    API-->>UI: Return office plan & wait estimates
 
-    User->>UI: Tick document checkbox / reload (F5)
-    UI->>API: PATCH /api/readiness/{session_id}/{doc_id}
-    API->>DB: Update is_completed & status
-    UI->>API: GET /api/sessions/{id} & GET /api/readiness/{id} on reload
-    API-->>UI: Restored Step 4 checklist state
+    User->>UI: Tick document / reload page
+    UI->>API: Update item status
+    API->>DB: Persist progress
+    UI->>API: Request saved session on reload
+    API-->>UI: Restore checklist state
 ```
 
 ---
