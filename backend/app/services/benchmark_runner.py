@@ -243,6 +243,33 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
         },
         "expected_risks": [],
     },
+    {
+        "persona_id": "SYNTH_PERSONA_12",
+        "description": "Rural BPL widow in Maharashtra, 62yo, no pucca house, Gram Sabha priority — eligible for IGNWPS, IGNOAPS & PMAY_G sharing an Income Certificate, Aadhaar Card, and Aadhaar-Bank seeding",
+        "profile": {
+            "age": 62,
+            "state": "Maharashtra",
+            "gender": "female",
+            "marital_status": "widow",
+            "residence_type": "rural",
+            "annual_income_inr": 42000,
+            "bpl_card_holder": True,
+            "occupation": "unemployed",
+            "owns_pucca_house": False,
+            "gram_sabha_priority": True,
+            "is_pregnant_or_lactating": False,
+        },
+        "expected_statuses": {
+            "IGNWPS": "ELIGIBLE",
+            "IGNOAPS": "ELIGIBLE",
+            "STATE_POST_MATRIC_SCHOLARSHIP": "INELIGIBLE",
+            "PMAY_G": "ELIGIBLE",
+            "PM_KISAN": "INELIGIBLE",
+            "PMMVY": "INELIGIBLE",
+            "YUVA_SKILL_STIPEND": "INELIGIBLE",
+        },
+        "expected_risks": [],
+    },
 ]
 
 

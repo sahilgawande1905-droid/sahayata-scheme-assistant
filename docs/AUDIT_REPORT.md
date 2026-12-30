@@ -1,5 +1,10 @@
 # GW-2 Brutal Evidence-Based Audit Report
 
+> **Post-Fix Status (2026-12-30):** All P0/P1 items from this initial 2026-12-27 audit have since been resolved:
+> - `frontend/` React + TypeScript + Vite + Tailwind + `i18next` (`^27.2.17`, `0` npm vulnerabilities) UI built and verified across **`10/10` live headless Edge Playwright flows** (including `@media print`, `F5` reload recovery, `en`/`hi`/`mr` toggle, `localStorage` `X-Session-Token` + `409` `"Save as New Case Copy"` fallback in `HelperConsole.tsx`, Quality Scorecard with `0` leaked `DOC_` strings, and `?session=` URL guard).
+> - `GEMINI_MODEL` updated to `google:gemini-3.5-flash-lite`, `readiness_tracker` & `citizen_sessions` GET/PATCH endpoints added, state filtering enforced in `seed.py`, `CitizenProfileStrict` validation enforced, and `README.md` + `LICENSE` + `frontend/.env.example` added.
+> - **Test Suite (`88 passed`):** `test_personas.py`, `test_edge_cases.py`, `test_compliance_audit.py` (renamed from `test_audit_strict.py`), and `test_security_audit.py`. See [docs/SECURITY_SOC_AUDIT.md](SECURITY_SOC_AUDIT.md) for the security, SoC & AI-safety hardening status and deferred Phase 3 items.
+
 **Audit Date:** 2026-12-27  
 **Target Repository:** `c:\Users\sahil\gw2-scheme-assistant`  
 **Audit Sources:**

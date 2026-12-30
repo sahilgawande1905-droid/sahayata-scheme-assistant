@@ -1,9 +1,30 @@
-backend/.venv/
+# Environments & secrets
+.env
+.env.local
 **/.env
+**/.env.local
+backend/.env
+frontend/.env
+
+# Databases
+data/*.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Python
+backend/.venv/
+.venv/
 **/__pycache__/
 *.pyc
 .pytest_cache/
-*.db
+
+# Frontend
 frontend/node_modules/
 frontend/dist/
+
+# Logs, temp outputs & OS files
+*.log
+output.txt
 .DS_Store
+Thumbs.db

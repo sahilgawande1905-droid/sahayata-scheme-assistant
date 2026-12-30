@@ -1,0 +1,205 @@
+import type { LanguageCode } from '../types/api';
+
+type LocalizedText = Record<LanguageCode, string>;
+
+const FIELD_LABELS: Record<string, LocalizedText> = {
+  age: {
+    en: 'Age',
+    hi: 'उम्र',
+    mr: 'वय',
+  },
+  gender: {
+    en: 'Gender',
+    hi: 'लिंग',
+    mr: 'लिंग',
+  },
+  marital_status: {
+    en: 'Marital status',
+    hi: 'वैवाहिक स्थिति',
+    mr: 'वैवाहिक स्थिती',
+  },
+  state: {
+    en: 'State',
+    hi: 'राज्य',
+    mr: 'राज्य',
+  },
+  residence_type: {
+    en: 'Home area (village or city)',
+    hi: 'निवास क्षेत्र (गाँव या शहर)',
+    mr: 'निवास क्षेत्र (गाव किंवा शहर)',
+  },
+  annual_income_inr: {
+    en: 'Annual family income',
+    hi: 'वार्षिक पारिवारिक आय',
+    mr: 'वार्षिक कौटुंबिक उत्पन्न',
+  },
+  bpl_card_holder: {
+    en: 'Below Poverty Line (BPL) card',
+    hi: 'बीपीएल (गरीबी रेखा से नीचे) कार्ड',
+    mr: 'बीपीएल (दारिद्र्यरेषेखालील) कार्ड',
+  },
+  occupation: {
+    en: 'Main work / occupation',
+    hi: 'मुख्य व्यवसाय',
+    mr: 'मुख्य व्यवसाय',
+  },
+  social_category: {
+    en: 'Social category',
+    hi: 'सामाजिक वर्ग',
+    mr: 'सामाजिक प्रवर्ग',
+  },
+  attendance_pct: {
+    en: 'School / college attendance (%)',
+    hi: 'स्कूल / कॉलेज उपस्थिति (%)',
+    mr: 'शाळा / महाविद्यालय उपस्थिती (%)',
+  },
+  owns_pucca_house: {
+    en: 'Owns a permanent (pucca) house',
+    hi: 'पक्का मकान है या नहीं',
+    mr: 'पक्के घर आहे का',
+  },
+  gram_sabha_priority: {
+    en: 'Gram Sabha housing priority list',
+    hi: 'ग्राम सभा आवास प्राथमिकता सूची',
+    mr: 'ग्रामसभा घरकुल प्राधान्य यादी',
+  },
+  owns_cultivable_land: {
+    en: 'Owns cultivable farmland',
+    hi: 'खेती योग्य ज़मीन',
+    mr: 'शेतीयोग्य जमीन',
+  },
+  income_tax_payer: {
+    en: 'Income-tax payer',
+    hi: 'आयकर दाता',
+    mr: 'आयकर भरणारे',
+  },
+  is_pregnant_or_lactating: {
+    en: 'Pregnant or lactating mother',
+    hi: 'गर्भवती या स्तनपान कराने वाली माता',
+    mr: 'गरोदर किंवा स्तनपान करणारी माता',
+  },
+  skill_center_enrolled: {
+    en: 'Enrolled in a skill center',
+    hi: 'कौशल केंद्र में नामांकन',
+    mr: 'कौशल्य केंद्रात नोंदणी',
+  },
+  aadhaar_bank_seeded: {
+    en: 'Aadhaar linked to bank account',
+    hi: 'आधार बैंक खाते से जुड़ा है',
+    mr: 'आधार बँक खात्याशी जोडलेले आहे',
+  },
+  bank_account_status: {
+    en: 'Bank account status',
+    hi: 'बैंक खाते की स्थिति',
+    mr: 'बँक खात्याची स्थिती',
+  },
+  expired_certificates: {
+    en: 'Expired certificates',
+    hi: 'समाप्त हो चुके प्रमाणपत्र',
+    mr: 'मुदत संपलेली प्रमाणपत्रे',
+  },
+  income_cert_days_old: {
+    en: 'Age of income certificate (days)',
+    hi: 'आय प्रमाणपत्र की आयु (दिन)',
+    mr: 'उत्पन्न प्रमाणपत्राचे वय (दिवस)',
+  },
+  name_dob_mismatch: {
+    en: 'Name or birth date mismatch',
+    hi: 'नाम या जन्म तिथि में अंतर',
+    mr: 'नाव किंवा जन्मतारखेतील तफावत',
+  },
+  application_record_id: {
+    en: 'Saved application reference',
+    hi: 'आवेदन संदर्भ संख्या',
+    mr: 'अर्ज संदर्भ क्रमांक',
+  },
+};
+
+const VALUE_LABELS: Record<string, LocalizedText> = {
+  true: { en: 'Yes', hi: 'हाँ', mr: 'होय' },
+  false: { en: 'No', hi: 'नहीं', mr: 'नाही' },
+  rural: { en: 'Village (Rural)', hi: 'गाँव (ग्रामीण)', mr: 'गाव (ग्रामीण)' },
+  urban: { en: 'City (Urban)', hi: 'शहर (शहरी)', mr: 'शहर (शहरी)' },
+  female: { en: 'Female', hi: 'महिला', mr: 'महिला' },
+  male: { en: 'Male', hi: 'पुरुष', mr: 'पुरुष' },
+  other: { en: 'Other', hi: 'अन्य', mr: 'इतर' },
+  widow: { en: 'Widow', hi: 'विधवा', mr: 'विधवा' },
+  married: { en: 'Married', hi: 'विवाहित', mr: 'विवाहित' },
+  single: { en: 'Single', hi: 'अविवाहित', mr: 'अविवाहित' },
+  divorced: { en: 'Divorced', hi: 'तलाकशुदा', mr: 'घटस्फोटित' },
+  unemployed: { en: 'Unemployed', hi: 'बेरोज़गार', mr: 'बेरोजगार' },
+  farmer: { en: 'Farmer', hi: 'किसान', mr: 'शेतकरी' },
+  student: { en: 'Student', hi: 'छात्र / छात्रा', mr: 'विद्यार्थी' },
+  self_employed: { en: 'Self-Employed', hi: 'स्वरोज़गार', mr: 'स्वयंरोजगार' },
+  salaried: { en: 'Salaried', hi: 'वेतनभोगी', mr: 'पगारदार' },
+};
+
+const OUTCOME_LABELS: Record<string, LocalizedText> = {
+  PASS: { en: 'Met', hi: 'पूरा हुआ', mr: 'पूर्ण' },
+  FAIL: { en: 'Not met', hi: 'पूरा नहीं', mr: 'पूर्ण नाही' },
+  MISSING: { en: 'Needs answer', hi: 'जानकारी अधूरी', mr: 'माहिती अपूर्ण' },
+  CONFLICT: { en: 'Needs check', hi: 'जांच आवश्यक', mr: 'तपासणी आवश्यक' },
+};
+
+export function normalizeLang(lang: string | undefined): LanguageCode {
+  if (lang?.startsWith('hi')) return 'hi';
+  if (lang?.startsWith('mr')) return 'mr';
+  return 'en';
+}
+
+function humanizeKey(raw: string): string {
+  return raw
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+/** Map a backend field key to a plain-language label in EN, HI, or MR. */
+export function getFieldLabel(field: string, lang?: string): string {
+  const code = normalizeLang(lang);
+  const entry = FIELD_LABELS[field];
+  if (entry) return entry[code];
+  return humanizeKey(field);
+}
+
+/** Map a field value (boolean, enum, or number) to a plain-language display string. */
+export function formatFieldValue(value: unknown, lang?: string): string {
+  const code = normalizeLang(lang);
+  if (value === null || value === undefined || value === '') {
+    return code === 'hi' ? 'अज्ञात' : code === 'mr' ? 'माहित नाही' : 'Not specified';
+  }
+  const key = String(value);
+  const entry = VALUE_LABELS[key.toLowerCase()];
+  if (entry) return entry[code];
+  if (typeof value === 'number') {
+    return value.toLocaleString('en-IN');
+  }
+  return key;
+}
+
+/** Map a rule outcome code to a plain-language label. */
+export function getOutcomeLabel(outcome: string, lang?: string): string {
+  const code = normalizeLang(lang);
+  return OUTCOME_LABELS[outcome]?.[code] ?? outcome;
+}
+
+/** Replace any leading raw backend field key inside backend gap text with its plain label. */
+export function formatGapSummary(gapSummary: string, field: string, lang?: string): string {
+  const label = getFieldLabel(field, lang);
+  if (gapSummary.startsWith(field)) {
+    return `${label}${gapSummary.slice(field.length)}`;
+  }
+  return gapSummary.split(field).join(label);
+}
+
+/** Format a synthetic sample profile identifier for display in Quality Scorecard. */
+export function formatSampleProfileId(personaId: string, lang?: string): string {
+  const code = normalizeLang(lang);
+  const numMatch = /(\d+)$/.exec(personaId);
+  const num = numMatch ? Number.parseInt(numMatch[1], 10) : null;
+  if (num !== null && Number.isFinite(num)) {
+    if (code === 'hi') return `नमूना प्रोफ़ाइल #${num}`;
+    if (code === 'mr') return `नमुना प्रोफाइल #${num}`;
+    return `Sample Profile #${num}`;
+  }
+  return humanizeKey(personaId);
+}

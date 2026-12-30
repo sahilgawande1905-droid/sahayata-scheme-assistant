@@ -1,14 +1,18 @@
-from typing import Any, Literal
-from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt
+from typing import Annotated, Any, Literal
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt
 
 from app.core.config import MANDATORY_DISCLAIMER
+
+SessionIdStr = Annotated[str, Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_-]{2,64}$")]
+IdentifierStr = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+LanguageLiteral = Literal["en", "hi", "mr"]
 
 
 class CitizenProfileStrict(BaseModel):
     age: StrictInt | None = Field(default=None, ge=0, le=120)
     gender: Literal["female", "male", "other"] | None = None
     marital_status: Literal["single", "married", "widow", "divorced"] | None = None
-    state: str | None = None
+    state: str | None = Field(default=None, max_length=64)
     residence_type: Literal["rural", "urban"] | None = None
     annual_income_inr: StrictInt | StrictFloat | None = Field(default=None, ge=0)
     bpl_card_holder: StrictBool | None = None
@@ -22,13 +26,13 @@ class CitizenProfileStrict(BaseModel):
     is_pregnant_or_lactating: StrictBool | None = None
     skill_center_enrolled: StrictBool | None = None
     aadhaar_bank_seeded: StrictBool | None = None
-    bank_account_status: str | None = None
-    expired_certificates: list[str] | None = None
+    bank_account_status: str | None = Field(default=None, max_length=32)
+    expired_certificates: list[IdentifierStr] | None = Field(default=None, max_length=25)
     income_cert_days_old: StrictInt | StrictFloat | None = Field(default=None, ge=0)
     name_dob_mismatch: StrictBool | None = None
-    application_record_id: str | None = None
+    application_record_id: IdentifierStr | None = None
 
-    model_config = {"extra": "forbid"}
+    model_config = ConfigDict(extra="forbid")
 
 
 class IntakeContradictionOut(BaseModel):
@@ -40,11 +44,13 @@ class IntakeContradictionOut(BaseModel):
 
 
 class IntakeExtractRequest(BaseModel):
-    session_id: str | None = None
-    raw_text: str = Field(..., min_length=1)
-    language: str = "en"
+    session_id: SessionIdStr | None = None
+    raw_text: str = Field(..., min_length=1, max_length=4000)
+    language: LanguageLiteral = "en"
     mode: Literal["citizen", "csc_operator"] = "citizen"
     existing_profile: CitizenProfileStrict = Field(default_factory=CitizenProfileStrict)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class IntakeExtractResponse(BaseModel):
@@ -60,12 +66,14 @@ class IntakeExtractResponse(BaseModel):
 
 
 class EvaluateRequest(BaseModel):
-    session_id: str
-    confirmed: bool
+    session_id: SessionIdStr
+    confirmed: StrictBool
     confirmed_profile: CitizenProfileStrict
-    scheme_ids: list[str] | None = None
-    language: str = "en"
+    scheme_ids: list[IdentifierStr] | None = Field(default=None, max_length=25)
+    language: LanguageLiteral = "en"
     mode: Literal["citizen", "csc_operator"] = "citizen"
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class CitationOut(BaseModel):
@@ -122,9 +130,11 @@ class EvaluateResponse(BaseModel):
 
 
 class ReadinessDagRequest(BaseModel):
-    session_id: str
-    scheme_ids: list[str] = Field(..., min_length=1)
-    already_held_doc_ids: list[str] = Field(default_factory=list)
+    session_id: SessionIdStr
+    scheme_ids: list[IdentifierStr] = Field(..., min_length=1, max_length=25)
+    already_held_doc_ids: list[IdentifierStr] = Field(default_factory=list, max_length=50)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class DagDocOut(BaseModel):
@@ -182,8 +192,10 @@ class ReadinessSessionResponse(BaseModel):
 
 
 class ReadinessUpdateRequest(BaseModel):
-    is_completed: bool
+    is_completed: StrictBool
     status: Literal["PENDING", "IN_PROGRESS", "OBTAINED", "BLOCKED"] | None = None
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class ReadinessUpdateResponse(BaseModel):

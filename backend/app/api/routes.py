@@ -1,6 +1,9 @@
 import json
+import re
+import secrets
 import uuid
-from fastapi import APIRouter, HTTPException, Query
+from typing import Annotated
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Response
 
 from app.core.config import MANDATORY_DISCLAIMER
 from app.db.database import get_connection
@@ -18,7 +21,7 @@ from app.schemas.contracts import (
     SessionDetailResponse,
     SessionListResponse,
 )
-from app.services.ai_intake import run_intake_pipeline, translate_verdicts
+from app.services.ai_intake import redact_pii, run_intake_pipeline, translate_verdicts
 from app.services.benchmark_runner import run_synthetic_benchmark
 from app.services.dag_planner import build_readiness_dag
 from app.services.risk_scanner import scan_submission_risks
@@ -26,18 +29,50 @@ from app.services.rule_evaluator import evaluate_profile
 
 router = APIRouter(prefix="/api", tags=["gw2"])
 
+_SESSION_ID_PATH = Annotated[str, Path(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_-]{2,64}$")]
+_DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}$")
+
 
 @router.post("/intake/extract", response_model=IntakeExtractResponse)
-async def intake_extract(payload: IntakeExtractRequest) -> IntakeExtractResponse:
+async def intake_extract(
+    payload: IntakeExtractRequest,
+    response: Response,
+    x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
+) -> IntakeExtractResponse:
     """
     Runs the LangGraph + PydanticAI intake pipeline with automatic deterministic
-    fallback on missing key, timeout (>8s), or API/network error.
+    fallback on missing key, timeout (>15s), or API/network error.
     """
     session_id = payload.session_id or f"sess_{uuid.uuid4().hex[:10]}"
     existing_dict = payload.existing_profile.model_dump(exclude_unset=True)
+    sanitized_raw_text = redact_pii(payload.raw_text)
+
+    conn = get_connection()
+    try:
+        existing_row = conn.execute(
+            "SELECT is_profile_confirmed, session_token FROM citizen_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if (
+            existing_row is not None
+            and existing_row["is_profile_confirmed"] == 1
+            and existing_row["session_token"] != x_session_token
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Confirmed session cannot be overwritten without ownership token.",
+            )
+
+        session_token = (
+            existing_row["session_token"]
+            if existing_row is not None and existing_row["session_token"]
+            else secrets.token_urlsafe(24)
+        )
+    finally:
+        conn.close()
 
     result = await run_intake_pipeline(
-        raw_text=payload.raw_text,
+        raw_text=sanitized_raw_text,
         language=payload.language,
         existing_profile=existing_dict,
     )
@@ -47,28 +82,32 @@ async def intake_extract(payload: IntakeExtractRequest) -> IntakeExtractResponse
         conn.execute(
             """
             INSERT INTO citizen_sessions (
-                session_id, mode, language, raw_input_text, extracted_profile_json, is_profile_confirmed
-            ) VALUES (?, ?, ?, ?, ?, 0)
+                session_id, mode, language, raw_input_text, extracted_profile_json,
+                is_profile_confirmed, session_token
+            ) VALUES (?, ?, ?, ?, ?, 0, ?)
             ON CONFLICT(session_id) DO UPDATE SET
                 mode = excluded.mode,
                 language = excluded.language,
                 raw_input_text = excluded.raw_input_text,
                 extracted_profile_json = excluded.extracted_profile_json,
                 is_profile_confirmed = 0,
+                session_token = COALESCE(citizen_sessions.session_token, excluded.session_token),
                 updated_at = datetime('now')
             """,
             (
                 session_id,
                 payload.mode,
                 payload.language,
-                payload.raw_text,
+                sanitized_raw_text,
                 json.dumps(result["extracted_profile"]),
+                session_token,
             ),
         )
         conn.commit()
     finally:
         conn.close()
 
+    response.headers["X-Session-Token"] = session_token
     return IntakeExtractResponse(
         session_id=session_id,
         mode=payload.mode,
@@ -83,7 +122,11 @@ async def intake_extract(payload: IntakeExtractRequest) -> IntakeExtractResponse
 
 
 @router.post("/evaluate", response_model=EvaluateResponse)
-async def evaluate(payload: EvaluateRequest) -> EvaluateResponse:
+async def evaluate(
+    payload: EvaluateRequest,
+    response: Response,
+    x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
+) -> EvaluateResponse:
     if payload.confirmed is not True:
         raise HTTPException(
             status_code=400,
@@ -93,6 +136,29 @@ async def evaluate(payload: EvaluateRequest) -> EvaluateResponse:
     confirmed_dict = payload.confirmed_profile.model_dump()
     conn = get_connection()
     try:
+        existing_row = conn.execute(
+            "SELECT is_profile_confirmed, confirmed_profile_json, session_token FROM citizen_sessions WHERE session_id = ?",
+            (payload.session_id,),
+        ).fetchone()
+        if existing_row is not None and existing_row["is_profile_confirmed"] == 1:
+            token_ok = bool(existing_row["session_token"]) and existing_row["session_token"] == x_session_token
+            existing_confirmed = (
+                json.loads(existing_row["confirmed_profile_json"])
+                if existing_row["confirmed_profile_json"]
+                else None
+            )
+            if not token_ok and existing_confirmed != confirmed_dict:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Confirmed session profile cannot be overwritten without ownership token.",
+                )
+
+        session_token = (
+            existing_row["session_token"]
+            if existing_row is not None and existing_row["session_token"]
+            else secrets.token_urlsafe(24)
+        )
+
         evaluations = evaluate_profile(
             conn,
             confirmed_dict,
@@ -104,14 +170,16 @@ async def evaluate(payload: EvaluateRequest) -> EvaluateResponse:
         conn.execute(
             """
             INSERT INTO citizen_sessions (
-                session_id, mode, language, confirmed_profile_json, is_profile_confirmed, evaluation_results_json
-            ) VALUES (?, ?, ?, ?, 1, ?)
+                session_id, mode, language, confirmed_profile_json, is_profile_confirmed,
+                evaluation_results_json, session_token
+            ) VALUES (?, ?, ?, ?, 1, ?, ?)
             ON CONFLICT(session_id) DO UPDATE SET
                 mode = excluded.mode,
                 language = excluded.language,
                 confirmed_profile_json = excluded.confirmed_profile_json,
                 is_profile_confirmed = 1,
                 evaluation_results_json = excluded.evaluation_results_json,
+                session_token = COALESCE(citizen_sessions.session_token, excluded.session_token),
                 updated_at = datetime('now')
             """,
             (
@@ -120,12 +188,14 @@ async def evaluate(payload: EvaluateRequest) -> EvaluateResponse:
                 payload.language,
                 json.dumps(confirmed_dict),
                 json.dumps(evaluations),
+                session_token,
             ),
         )
         conn.commit()
     finally:
         conn.close()
 
+    response.headers["X-Session-Token"] = session_token
     return EvaluateResponse(
         session_id=payload.session_id,
         mode=payload.mode,
@@ -143,7 +213,7 @@ def readiness_dag(payload: ReadinessDagRequest) -> ReadinessDagResponse:
         conn.execute(
             """
             INSERT OR IGNORE INTO citizen_sessions (session_id, is_profile_confirmed)
-            VALUES (?, 1)
+            VALUES (?, 0)
             """,
             (payload.session_id,),
         )
@@ -230,7 +300,7 @@ def list_sessions(limit: int = Query(default=25, ge=1, le=100)) -> SessionListRe
 
 
 @router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
-def get_session_detail(session_id: str) -> SessionDetailResponse:
+def get_session_detail(session_id: _SESSION_ID_PATH) -> SessionDetailResponse:
     conn = get_connection()
     try:
         row = conn.execute(
@@ -259,7 +329,7 @@ def get_session_detail(session_id: str) -> SessionDetailResponse:
 
 
 @router.get("/readiness/{session_id}", response_model=ReadinessSessionResponse)
-def get_readiness_session(session_id: str) -> ReadinessSessionResponse:
+def get_readiness_session(session_id: _SESSION_ID_PATH) -> ReadinessSessionResponse:
     conn = get_connection()
     try:
         sess_row = conn.execute(
@@ -319,10 +389,15 @@ def get_readiness_session(session_id: str) -> ReadinessSessionResponse:
 
 @router.patch("/readiness/{session_id}/{doc_id}", response_model=ReadinessUpdateResponse)
 def update_readiness_item(
-    session_id: str,
+    session_id: _SESSION_ID_PATH,
     doc_id: str,
     payload: ReadinessUpdateRequest,
 ) -> ReadinessUpdateResponse:
+    if not _DOC_ID_RE.fullmatch(doc_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Checklist item '{doc_id}' for session '{session_id}' not found.",
+        )
     new_status = payload.status or ("OBTAINED" if payload.is_completed else "PENDING")
     is_comp = 1 if (payload.is_completed or new_status == "OBTAINED") else 0
 

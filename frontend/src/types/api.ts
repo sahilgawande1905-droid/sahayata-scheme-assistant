@@ -1,0 +1,198 @@
+export type LanguageCode = 'en' | 'hi' | 'mr';
+export type AppMode = 'citizen' | 'csc_operator';
+export type Gender = 'female' | 'male' | 'other';
+export type MaritalStatus = 'single' | 'married' | 'widow' | 'divorced';
+export type ResidenceType = 'rural' | 'urban';
+export type Occupation = 'student' | 'farmer' | 'unemployed' | 'salaried' | 'self_employed';
+export type SocialCategory = 'SC' | 'ST' | 'OBC' | 'EWS' | 'GENERAL';
+
+export interface CitizenProfile {
+  age: number | null;
+  gender: Gender | null;
+  marital_status: MaritalStatus | null;
+  state: string | null;
+  residence_type: ResidenceType | null;
+  annual_income_inr: number | null;
+  bpl_card_holder: boolean | null;
+  occupation: Occupation | null;
+  social_category: SocialCategory | null;
+  attendance_pct: number | null;
+  owns_pucca_house: boolean | null;
+  gram_sabha_priority: boolean | null;
+  owns_cultivable_land: boolean | null;
+  income_tax_payer: boolean | null;
+  is_pregnant_or_lactating: boolean | null;
+  skill_center_enrolled: boolean | null;
+  aadhaar_bank_seeded: boolean | null;
+  bank_account_status: string | null;
+  expired_certificates: string[] | null;
+  income_cert_days_old: number | null;
+  name_dob_mismatch: boolean | null;
+  application_record_id: string | null;
+}
+
+export interface IntakeContradiction {
+  field: string;
+  previous_value: unknown;
+  new_value: unknown;
+  source_turn: string;
+  reason: string;
+}
+
+export interface IntakeExtractResponse {
+  session_id: string;
+  mode: AppMode;
+  extracted_profile: CitizenProfile;
+  missing_fields: string[];
+  follow_up_questions: string[];
+  contradictions: IntakeContradiction[];
+  ai_mode: 'gemini' | 'fallback';
+  requires_confirmation: boolean;
+  disclaimer: string;
+}
+
+export interface Citation {
+  clause_id: string;
+  rule_text: string;
+  effective_date: string;
+  outcome: 'PASS' | 'FAIL' | 'MISSING' | 'CONFLICT';
+  discretionary: boolean;
+}
+
+export interface ConflictItem {
+  field_a: string;
+  value_a: unknown;
+  field_b: string;
+  value_b: unknown;
+  reason: string;
+}
+
+export interface NearMissGap {
+  field: string;
+  actual_value: unknown;
+  required_condition: string;
+  gap_summary: string;
+  clause_id: string;
+}
+
+export interface SchemeEvaluation {
+  scheme_id: string;
+  scheme_name: string;
+  jurisdiction: string;
+  source_label: string;
+  status: 'ELIGIBLE' | 'INELIGIBLE' | 'INCOMPLETE' | 'CONFLICT';
+  discretionary: boolean;
+  citations: Citation[];
+  missing_fields: string[];
+  conflicts: ConflictItem[];
+  near_miss_gaps: NearMissGap[];
+  plain_language_summary: string;
+}
+
+export interface RiskWarning {
+  risk_code: string;
+  severity: string;
+  message: string;
+}
+
+export interface EvaluateResponse {
+  session_id: string;
+  mode: AppMode;
+  evaluations: SchemeEvaluation[];
+  risk_warnings: RiskWarning[];
+  ai_mode: 'gemini' | 'fallback';
+  disclaimer: string;
+}
+
+export interface DagDoc {
+  doc_id: string;
+  name: string;
+  avg_wait_days: number;
+  fees_inr: number;
+  prerequisites: string[];
+  status: string;
+  required_by_schemes: string[];
+}
+
+export interface OfficeGroup {
+  issuing_office: string;
+  docs: DagDoc[];
+}
+
+export interface ReadinessDagResponse {
+  session_id: string;
+  total_unique_docs: number;
+  critical_path_days: number;
+  critical_path_doc_ids: string[];
+  office_groups: OfficeGroup[];
+  dag_nodes: { doc_id: string; name: string; avg_wait_days: number; held: boolean }[];
+  dag_edges: { from: string; to: string }[];
+  disclaimer: string;
+}
+
+export interface ReadinessDocStatus {
+  doc_id: string;
+  name: string;
+  issuing_office: string;
+  avg_wait_days: number;
+  status: 'PENDING' | 'IN_PROGRESS' | 'OBTAINED' | 'BLOCKED';
+  is_completed: boolean;
+  selected_scheme_ids: string[];
+  updated_at: string;
+}
+
+export interface ReadinessSessionResponse {
+  session_id: string;
+  total_docs: number;
+  completed_docs: number;
+  completion_pct: number;
+  documents: ReadinessDocStatus[];
+  risk_warnings: RiskWarning[];
+  disclaimer: string;
+}
+
+export interface SessionSummary {
+  session_id: string;
+  mode: AppMode;
+  language: string;
+  is_profile_confirmed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SessionDetailResponse {
+  session_id: string;
+  mode: AppMode;
+  language: string;
+  raw_input_text: string | null;
+  extracted_profile: Partial<CitizenProfile> | null;
+  confirmed_profile: Partial<CitizenProfile> | null;
+  is_profile_confirmed: boolean;
+  evaluation_results: SchemeEvaluation[] | null;
+  created_at: string;
+  updated_at: string;
+  disclaimer: string;
+}
+
+export interface PersonaResult {
+  persona_id: string;
+  description: string;
+  expected_statuses: Record<string, string>;
+  actual_statuses: Record<string, string>;
+  passed: boolean;
+  notes: string;
+}
+
+export interface BenchmarkResponse {
+  run_id: string;
+  created_at: string;
+  total_personas: number;
+  passed_personas: number;
+  failed_personas: number;
+  accuracy_pct: number;
+  eligibility_accuracy_pct: number;
+  checklist_completeness_pct: number;
+  uncertain_handling_rate_pct: number;
+  persona_results: PersonaResult[];
+  disclaimer: string;
+}

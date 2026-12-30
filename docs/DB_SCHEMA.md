@@ -1,13 +1,13 @@
 # SQLite Database Schema (`data/gw2.db`)
 
 All persistence uses a single local SQLite file at `data/gw2.db`.
-Foreign key enforcement must be enabled on every connection (`PRAGMA foreign_keys = ON;`).
+Foreign key enforcement is enabled on every connection (`PRAGMA foreign_keys = ON;`).
 JSON columns are stored as `TEXT` containing valid JSON strings.
 
 ---
 
 ## 1. `schemes`
-Stores welfare/public schemes and their deterministic rule definitions.
+Stores dated synthetic welfare schemes (modeled on `myScheme` guidelines) and their deterministic rule clauses.
 
 ```sql
 CREATE TABLE IF NOT EXISTS schemes (
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS schemes (
 ---
 
 ## 2. `documents_dag`
-Stores document nodes, issuing offices, wait times, and prerequisite edges for NetworkX DAG computation.
+Stores the 13 document nodes, issuing offices, synthetic wait times, fees, and prerequisite edges for `NetworkX` DAG computation.
 
 ```sql
 CREATE TABLE IF NOT EXISTS documents_dag (
@@ -49,19 +49,20 @@ CREATE TABLE IF NOT EXISTS documents_dag (
 ---
 
 ## 3. `citizen_sessions`
-Stores synthetic/prototype intake sessions, draft vs. confirmed profiles, and evaluation outputs. **Zero real citizen PII.**
+Stores synthetic/prototype intake sessions, draft vs. confirmed profiles, ownership tokens, and evaluation outputs. **Zero real citizen PII** (`raw_input_text` is scrubbed via `redact_pii()` before storage).
 
 ```sql
 CREATE TABLE IF NOT EXISTS citizen_sessions (
     session_id TEXT PRIMARY KEY,
     persona_label TEXT,                    -- Optional synthetic label (e.g., 'SYNTH_PERSONA_01')
     mode TEXT NOT NULL DEFAULT 'citizen',  -- 'citizen' | 'csc_operator'
-    language TEXT NOT NULL DEFAULT 'en',
+    language TEXT NOT NULL DEFAULT 'en',   -- 'en' | 'hi' | 'mr'
     raw_input_text TEXT,
-    extracted_profile_json TEXT,           -- Draft JSON from AI extraction
+    extracted_profile_json TEXT,           -- Draft JSON from AI extraction / fallback
     confirmed_profile_json TEXT,           -- Human-confirmed JSON after Review Gate
     is_profile_confirmed INTEGER NOT NULL DEFAULT 0, -- 1 = confirmed by user/operator, 0 = draft
     evaluation_results_json TEXT,          -- Deterministic 4-state evaluation output JSON
+    session_token TEXT,                    -- Per-session ownership token (added via _ensure_column migration)
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -71,6 +72,7 @@ CREATE TABLE IF NOT EXISTS citizen_sessions (
 
 ## 4. `readiness_tracker`
 Tracks per-session document acquisition status across selected schemes.
+- Calling `POST /api/readiness/dag` ensures a parent `citizen_sessions` row exists with `is_profile_confirmed = 0` (`INSERT OR IGNORE`) and preserves any existing `status` and `is_completed` values across checklist refreshes (`ON CONFLICT(session_id, doc_id) DO UPDATE SET selected_scheme_ids_json = ...`).
 
 ```sql
 CREATE TABLE IF NOT EXISTS readiness_tracker (
@@ -90,7 +92,7 @@ CREATE TABLE IF NOT EXISTS readiness_tracker (
 ---
 
 ## 5. `synthetic_application_records`
-Stores synthetic pre-submission application risk records (unseeded Aadhaar, dormant/blocked bank accounts, expired certificates, demographic mismatches) separately from citizen profiles.
+Stores the 3 separate synthetic pre-submission application risk records (`APP_REC_08`, `APP_REC_09`, `APP_REC_CLEAN`) modeling unseeded Aadhaar, dormant bank accounts, expired certificates, and demographic mismatches independently of citizen profiles.
 
 ```sql
 CREATE TABLE IF NOT EXISTS synthetic_application_records (
@@ -109,7 +111,7 @@ CREATE TABLE IF NOT EXISTS synthetic_application_records (
 ---
 
 ## 6. `eval_runs`
-Stores results from `pytest` synthetic persona benchmark executions.
+Stores results from synthetic persona benchmark runs (`12` personas, `84` scheme-level checks).
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_runs (
@@ -118,7 +120,7 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     passed_personas INTEGER NOT NULL,
     failed_personas INTEGER NOT NULL,
     accuracy_pct REAL NOT NULL,
-    results_json TEXT NOT NULL,            -- JSON array of per-persona expected vs. actual 4-state results
+    results_json TEXT NOT NULL,            -- JSON object with KPIs and per-persona expected vs. actual 4-state results
     triggered_by TEXT NOT NULL DEFAULT 'api', -- 'api' | 'cli' | 'ci'
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

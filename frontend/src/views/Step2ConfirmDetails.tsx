@@ -1,0 +1,495 @@
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+import { TriToggle } from '../components/TriToggle';
+import type {
+  CitizenProfile,
+  Gender,
+  IntakeContradiction,
+  MaritalStatus,
+  Occupation,
+  SocialCategory,
+} from '../types/api';
+import { formatFieldValue, getFieldLabel } from '../utils/labels';
+
+const INDIAN_STATES = [
+  '',
+  'Maharashtra',
+  'Karnataka',
+  'Madhya Pradesh',
+  'Uttar Pradesh',
+  'Gujarat',
+  'Rajasthan',
+  'Tamil Nadu',
+  'Telangana',
+  'West Bengal',
+  'Bihar',
+  'Delhi',
+];
+
+interface Step2ConfirmDetailsProps {
+  profile: Partial<CitizenProfile>;
+  onChangeProfile: (updated: Partial<CitizenProfile>) => void;
+  contradictions: IntakeContradiction[];
+  onDismissContradiction: (field: string, chosenValue: unknown) => void;
+  aiMode: 'gemini' | 'fallback';
+  onBack: () => void;
+  onConfirm: () => void;
+  loading: boolean;
+  error: string | null;
+}
+
+export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
+  profile,
+  onChangeProfile,
+  contradictions,
+  onDismissContradiction,
+  aiMode,
+  onBack,
+  onConfirm,
+  loading,
+  error,
+}) => {
+  const { t, i18n } = useTranslation();
+
+  const updateField = <K extends keyof CitizenProfile>(key: K, val: CitizenProfile[K]) => {
+    onChangeProfile({ ...profile, [key]: val });
+  };
+
+  const parseIntOrNull = (raw: string): number | null => {
+    const cleaned = raw.replace(/[^0-9]/g, '');
+    if (!cleaned) return null;
+    const n = Number.parseInt(cleaned, 10);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const residenceMissing = profile.residence_type == null;
+
+  return (
+    <main className="flex-1 max-w-5xl w-full mx-auto px-lg py-2xl flex flex-col gap-xl">
+      <div className="flex flex-wrap items-center justify-between gap-md">
+        <div className="flex items-center gap-sm">
+          <span className="inline-flex items-center px-md py-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
+            {t('step2Badge')}
+          </span>
+          <span className="inline-flex items-center px-sm py-xs rounded-full bg-surface-subtle text-on-surface-subtle border border-outline-subtle font-label text-label-sm">
+            {t('extractorLabel')}: {aiMode === 'gemini' ? t('smartGuide') : t('standardGuide')}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-xs text-primary font-label text-label-md hover:underline"
+        >
+          <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+            arrow_back
+          </span>
+          <span>{t('editStory')}</span>
+        </button>
+      </div>
+
+      <section className="flex flex-col gap-xs">
+        <h1 className="font-headline text-display-lg text-primary text-balance">
+          {t('step2Headline')}
+        </h1>
+        <p className="font-body text-body-lg text-on-surface-subtle text-pretty">
+          {t('step2Subtext')}
+        </p>
+      </section>
+
+      {contradictions.map((c) => {
+        const fieldLabel = getFieldLabel(c.field, i18n.language);
+        const prevDisplay = formatFieldValue(c.previous_value, i18n.language);
+        const nextDisplay = formatFieldValue(c.new_value, i18n.language);
+        return (
+          <section
+            key={c.field}
+            role="alert"
+            className="bg-coral-surface text-on-coral-surface border border-coral-border rounded-lg p-lg flex flex-wrap items-center justify-between gap-md"
+          >
+            <div className="flex items-center gap-md max-w-2xl">
+              <span className="material-symbols-outlined text-title-lg shrink-0" aria-hidden="true">
+                error
+              </span>
+              <div className="flex flex-col gap-xs">
+                <span className="font-title text-title-md">
+                  {t('quickCheckOnField', { field: fieldLabel })}
+                </span>
+                <p className="font-body text-body-md">
+                  {t('pickRightValue', { reason: c.reason })}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-sm">
+              <button
+                type="button"
+                onClick={() => onDismissContradiction(c.field, c.previous_value)}
+                className="px-md py-sm rounded-md bg-surface-card text-on-coral-surface border border-coral-border font-label text-label-md hover:bg-coral hover:text-on-coral transition-colors duration-150"
+              >
+                {t('useValue', { value: prevDisplay })}
+              </button>
+              <button
+                type="button"
+                onClick={() => onDismissContradiction(c.field, c.new_value)}
+                className="px-md py-sm rounded-md bg-surface-card text-on-coral-surface border border-coral-border font-label text-label-md hover:bg-coral hover:text-on-coral transition-colors duration-150"
+              >
+                {t('useValue', { value: nextDisplay })}
+              </button>
+            </div>
+          </section>
+        );
+      })}
+
+      {/* Group 1: About You */}
+      <section className="bg-surface-card border border-outline-subtle rounded-lg p-xl shadow-sm flex flex-col gap-lg">
+        <header className="border-b border-outline-subtle pb-md">
+          <h2 className="font-headline text-headline-md text-on-surface">{t('aboutYou')}</h2>
+        </header>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
+          <label className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">{t('ageLabel')}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={profile.age ?? ''}
+              onChange={(e) => updateField('age', parseIntOrNull(e.target.value))}
+              placeholder={t('notSpecified')}
+              className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md tabular-nums focus:border-primary focus:ring-2 focus:ring-primary-container"
+            />
+          </label>
+
+          <label className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">{t('genderLabel')}</span>
+            <select
+              value={profile.gender ?? ''}
+              onChange={(e) =>
+                updateField('gender', (e.target.value || null) as Gender | null)
+              }
+              className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+            >
+              <option value="">{t('notSpecified')}</option>
+              <option value="female">{t('female')}</option>
+              <option value="male">{t('male')}</option>
+              <option value="other">{t('other')}</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('maritalStatusLabel')}
+            </span>
+            <select
+              value={profile.marital_status ?? ''}
+              onChange={(e) =>
+                updateField('marital_status', (e.target.value || null) as MaritalStatus | null)
+              }
+              className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+            >
+              <option value="">{t('notSpecified')}</option>
+              <option value="widow">{t('widow')}</option>
+              <option value="married">{t('married')}</option>
+              <option value="single">{t('single')}</option>
+              <option value="divorced">{t('divorced')}</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('occupationLabel')}
+            </span>
+            <select
+              value={profile.occupation ?? ''}
+              onChange={(e) =>
+                updateField('occupation', (e.target.value || null) as Occupation | null)
+              }
+              className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+            >
+              <option value="">{t('notSpecified')}</option>
+              <option value="unemployed">{t('unemployed')}</option>
+              <option value="farmer">{t('farmer')}</option>
+              <option value="student">{t('student')}</option>
+              <option value="self_employed">{t('selfEmployed')}</option>
+              <option value="salaried">{t('salaried')}</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('socialCategoryLabel')}
+            </span>
+            <select
+              value={profile.social_category ?? ''}
+              onChange={(e) =>
+                updateField('social_category', (e.target.value || null) as SocialCategory | null)
+              }
+              className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+            >
+              <option value="">{t('notSpecified')}</option>
+              <option value="SC">SC</option>
+              <option value="ST">ST</option>
+              <option value="OBC">OBC</option>
+              <option value="EWS">EWS</option>
+              <option value="GENERAL">{t('general')}</option>
+            </select>
+          </label>
+
+          <div className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">{t('bplQuestion')}</span>
+            <TriToggle
+              label={t('bplCardAria')}
+              value={profile.bpl_card_holder}
+              onChange={(v) => updateField('bpl_card_holder', v)}
+              yesLabel={t('yes')}
+              noLabel={t('no')}
+              unsureLabel={t('notSure')}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Group 2: Location & Income */}
+      <section className="bg-surface-card border border-outline-subtle rounded-lg p-xl shadow-sm flex flex-col gap-lg">
+        <header className="border-b border-outline-subtle pb-md">
+          <h2 className="font-headline text-headline-md text-on-surface">
+            {t('locationAndIncome')}
+          </h2>
+        </header>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
+          <label className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">{t('stateLabel')}</span>
+            <select
+              value={profile.state ?? ''}
+              onChange={(e) => updateField('state', e.target.value || null)}
+              className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+            >
+              <option value="">{t('notSpecified')}</option>
+              {INDIAN_STATES.filter(Boolean).map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('annualIncomeLabel')}
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={profile.annual_income_inr ?? ''}
+              onChange={(e) => updateField('annual_income_inr', parseIntOrNull(e.target.value))}
+              placeholder={t('notSpecified')}
+              className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md tabular-nums focus:border-primary focus:ring-2 focus:ring-primary-container"
+            />
+          </label>
+
+          <div
+            className={`md:col-span-2 p-lg rounded-lg border flex flex-col gap-sm ${
+              residenceMissing
+                ? 'bg-amber-surface border-amber-border'
+                : 'bg-surface-subtle border-outline-subtle'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-sm">
+              <span
+                className={`font-title text-title-md ${
+                  residenceMissing ? 'text-on-amber-surface' : 'text-on-surface'
+                }`}
+              >
+                {t('homeAreaLabel')}
+              </span>
+              {residenceMissing && (
+                <span
+                  role="status"
+                  className="inline-flex items-center px-md py-xs rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm"
+                >
+                  {t('notAnsweredYet')}
+                </span>
+              )}
+            </div>
+            <p
+              className={`font-body text-body-md ${
+                residenceMissing ? 'text-on-amber-surface' : 'text-on-surface-subtle'
+              }`}
+            >
+              {t('homeAreaQuestion')}
+            </p>
+            <div
+              className="grid grid-cols-3 gap-sm max-w-md"
+              role="group"
+              aria-label={t('homeAreaLabel')}
+            >
+              {[
+                { label: t('village'), val: 'rural' as const },
+                { label: t('city'), val: 'urban' as const },
+                { label: t('notSure'), val: null },
+              ].map((opt) => {
+                const active = (profile.residence_type ?? null) === opt.val;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => updateField('residence_type', opt.val)}
+                    className={
+                      active
+                        ? 'px-md py-sm rounded-DEFAULT bg-primary text-on-primary font-label text-label-md border border-primary'
+                        : 'px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface font-label text-label-md border border-outline hover:bg-primary hover:text-on-primary'
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('incomeTaxQuestion')}
+            </span>
+            <TriToggle
+              label={t('incomeTaxAria')}
+              value={profile.income_tax_payer}
+              onChange={(v) => updateField('income_tax_payer', v)}
+              yesLabel={t('yes')}
+              noLabel={t('no')}
+              unsureLabel={t('notSure')}
+            />
+          </div>
+
+          <div className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('puccaHouseQuestion')}
+            </span>
+            <TriToggle
+              label={t('puccaHouseAria')}
+              value={profile.owns_pucca_house}
+              onChange={(v) => updateField('owns_pucca_house', v)}
+              yesLabel={t('yes')}
+              noLabel={t('no')}
+              unsureLabel={t('notSure')}
+            />
+          </div>
+
+          <div className="flex flex-col gap-xs md:col-span-2">
+            <span className="font-label text-label-md text-on-surface">
+              {t('gramSabhaQuestion')}
+            </span>
+            <div className="max-w-md">
+              <TriToggle
+                label={t('gramSabhaAria')}
+                value={profile.gram_sabha_priority}
+                onChange={(v) => updateField('gram_sabha_priority', v)}
+                yesLabel={t('yes')}
+                noLabel={t('no')}
+                unsureLabel={t('notSure')}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Group 3: Bank & Documents */}
+      <section className="bg-surface-card border border-outline-subtle rounded-lg p-xl shadow-sm flex flex-col gap-lg">
+        <header className="border-b border-outline-subtle pb-md">
+          <h2 className="font-headline text-headline-md text-on-surface">{t('bankAndDocs')}</h2>
+        </header>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
+          <div className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('aadhaarBankQuestion')}
+            </span>
+            <TriToggle
+              label={t('aadhaarBankAria')}
+              value={profile.aadhaar_bank_seeded}
+              onChange={(v) => updateField('aadhaar_bank_seeded', v)}
+              yesLabel={t('yes')}
+              noLabel={t('no')}
+              unsureLabel={t('notSure')}
+            />
+          </div>
+
+          <div className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('cultivableLandQuestion')}
+            </span>
+            <TriToggle
+              label={t('cultivableLandAria')}
+              value={profile.owns_cultivable_land}
+              onChange={(v) => updateField('owns_cultivable_land', v)}
+              yesLabel={t('yes')}
+              noLabel={t('no')}
+              unsureLabel={t('notSure')}
+            />
+          </div>
+
+          <div className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('pregnantQuestion')}
+            </span>
+            <TriToggle
+              label={t('pregnantAria')}
+              value={profile.is_pregnant_or_lactating}
+              onChange={(v) => updateField('is_pregnant_or_lactating', v)}
+              yesLabel={t('yes')}
+              noLabel={t('no')}
+              unsureLabel={t('notSure')}
+            />
+          </div>
+
+          <div className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('skillCenterQuestion')}
+            </span>
+            <TriToggle
+              label={t('skillCenterAria')}
+              value={profile.skill_center_enrolled}
+              onChange={(v) => updateField('skill_center_enrolled', v)}
+              yesLabel={t('yes')}
+              noLabel={t('no')}
+              unsureLabel={t('notSure')}
+            />
+          </div>
+
+          <label className="flex flex-col gap-xs">
+            <span className="font-label text-label-md text-on-surface">
+              {t('attendanceLabel')}
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={profile.attendance_pct ?? ''}
+              onChange={(e) => updateField('attendance_pct', parseIntOrNull(e.target.value))}
+              placeholder={t('notSpecified')}
+              className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md tabular-nums focus:border-primary focus:ring-2 focus:ring-primary-container"
+            />
+          </label>
+        </div>
+      </section>
+
+      {error && (
+        <div
+          role="alert"
+          className="p-md rounded-DEFAULT bg-coral-surface text-on-coral-surface border border-coral-border font-body text-body-sm"
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="flex items-center justify-end gap-md pt-sm">
+        <button
+          type="button"
+          disabled={loading}
+          onClick={onConfirm}
+          className="inline-flex items-center justify-center gap-sm px-xl py-md rounded-md bg-primary text-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-150"
+        >
+          <span>{loading ? t('evaluatingBtn') : t('confirmBtn')}</span>
+          <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+            arrow_forward
+          </span>
+        </button>
+      </div>
+    </main>
+  );
+};

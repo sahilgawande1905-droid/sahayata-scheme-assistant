@@ -104,6 +104,7 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     _ensure_column(conn, "schemes", "jurisdiction", "TEXT NOT NULL DEFAULT 'central'")
     _ensure_column(conn, "schemes", "source_label", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "citizen_sessions", "mode", "TEXT NOT NULL DEFAULT 'citizen'")
+    _ensure_column(conn, "citizen_sessions", "session_token", "TEXT")
     _ensure_column(conn, "readiness_tracker", "is_completed", "INTEGER NOT NULL DEFAULT 0")
     conn.commit()
     return conn

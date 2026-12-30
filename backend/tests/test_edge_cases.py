@@ -251,3 +251,144 @@ def test_fallback_income_patterns(raw_text, expected_income):
     assert extracted["annual_income_inr"] == expected_income
     assert extracted["aadhaar_bank_seeded"] is None
     assert extracted["state"] is None
+
+
+def test_intake_extract_preset_1_full_string_fallback(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    resp = client.post(
+        "/api/intake/extract",
+        json={
+            "raw_text": (
+                "I am a 62-year-old widow living in a village in Maharashtra. "
+                "My family earns about ₹45,000 a year, I hold a BPL card, "
+                "I do not own a pucca house and I am on the Gram Sabha priority list, "
+                "and my Aadhaar is not linked to my bank account."
+            ),
+            "language": "en",
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ai_mode"] == "fallback"
+    assert data["disclaimer"] == MANDATORY_DISCLAIMER
+
+    profile = data["extracted_profile"]
+    assert profile["age"] == 62
+    assert profile["marital_status"] == "widow"
+    assert profile["gender"] == "female"
+    assert profile["residence_type"] == "rural"
+    assert profile["state"] == "Maharashtra"
+    assert profile["annual_income_inr"] == 45000
+    assert profile["bpl_card_holder"] is True
+    assert profile["owns_pucca_house"] is False
+    assert profile["gram_sabha_priority"] is True
+    assert profile["aadhaar_bank_seeded"] is False
+
+    for unmentioned in (
+        "occupation",
+        "social_category",
+        "attendance_pct",
+        "owns_cultivable_land",
+        "income_tax_payer",
+        "is_pregnant_or_lactating",
+        "skill_center_enrolled",
+    ):
+        assert profile[unmentioned] is None
+
+
+def test_fallback_pucca_house_and_gram_sabha_negation(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    resp = client.post(
+        "/api/intake/extract",
+        json={
+            "raw_text": "I own a pucca house and am not on the Gram Sabha priority list",
+            "language": "en",
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ai_mode"] == "fallback"
+    profile = data["extracted_profile"]
+    assert profile["owns_pucca_house"] is True
+    assert profile["gram_sabha_priority"] is False
+
+
+@pytest.mark.parametrize(
+    ("raw_text", "expected_age"),
+    [
+        ("I am a 62-year-old widow.", 62),
+        ("She is a 62-yr-old farmer.", 62),
+        ("Applicant is 62 yrs old.", 62),
+        ("Widow aged 62 in rural village.", 62),
+    ],
+)
+def test_fallback_hyphenated_and_variant_age_expressions(raw_text, expected_age):
+    extracted, _ = ai_intake._deterministic_rule_extract(raw_text, {})
+    assert extracted["age"] == expected_age
+
+
+def test_fallback_housing_and_gram_sabha_extraction_and_negations(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    resp = client.post(
+        "/api/intake/extract",
+        json={
+            "raw_text": (
+                "I am a 62-year-old rural widow with no pucca house "
+                "and I am on the Gram Sabha priority list."
+            ),
+            "language": "en",
+        },
+    )
+    assert resp.status_code == 200
+    profile = resp.json()["extracted_profile"]
+    assert profile["age"] == 62
+    assert profile["owns_pucca_house"] is False
+    assert profile["gram_sabha_priority"] is True
+
+    kutcha_ext, _ = ai_intake._deterministic_rule_extract(
+        "We live in a kutcha house and are on the Gram Sabha list.", {}
+    )
+    assert kutcha_ext["owns_pucca_house"] is False
+    assert kutcha_ext["gram_sabha_priority"] is True
+
+    dont_own_ext, _ = ai_intake._deterministic_rule_extract(
+        "I do not own a pucca house and have Gram Sabha priority.", {}
+    )
+    assert dont_own_ext["owns_pucca_house"] is False
+    assert dont_own_ext["gram_sabha_priority"] is True
+
+    own_pucca_ext, _ = ai_intake._deterministic_rule_extract(
+        "I own a pucca house and am not on the Gram Sabha.", {}
+    )
+    assert own_pucca_ext["owns_pucca_house"] is True
+    assert own_pucca_ext["gram_sabha_priority"] is False
+
+    unmentioned_ext, _ = ai_intake._deterministic_rule_extract(
+        "I am a 62-year-old farmer.", {}
+    )
+    assert unmentioned_ext["owns_pucca_house"] is None
+    assert unmentioned_ext["gram_sabha_priority"] is None
+
+
+def test_fallback_marathi_maharashtra_state_extraction(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    resp = client.post(
+        "/api/intake/extract",
+        json={
+            "raw_text": "मी महाराष्ट्र राज्यातील ग्रामीण भागातील 62 वर्षांची विधवा आहे.",
+            "language": "mr",
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ai_mode"] == "fallback"
+    assert data["extracted_profile"]["state"] == "Maharashtra"
+    assert data["extracted_profile"]["age"] == 62
+    assert data["extracted_profile"]["marital_status"] == "widow"
+    assert data["extracted_profile"]["residence_type"] == "rural"
+
+    inflected_ext, _ = ai_intake._deterministic_rule_extract(
+        "मी महाराष्ट्रात राहते.", {}
+    )
+    assert inflected_ext["state"] == "Maharashtra"
