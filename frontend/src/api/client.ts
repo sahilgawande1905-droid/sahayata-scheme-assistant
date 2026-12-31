@@ -2,6 +2,7 @@ import type {
   AppMode,
   BenchmarkResponse,
   CitizenProfile,
+  DocStatus,
   EvaluateResponse,
   IntakeExtractResponse,
   LanguageCode,
@@ -171,13 +172,16 @@ export function getReadinessSession(sessionId: string): Promise<ReadinessSession
 export function updateReadinessDoc(
   sessionId: string,
   docId: string,
-  isCompleted: boolean
-): Promise<{ session_id: string; doc_id: string; status: string; is_completed: boolean; updated_at: string }> {
+  isCompleted: boolean,
+  status?: DocStatus
+): Promise<{ session_id: string; doc_id: string; status: DocStatus; is_completed: boolean; updated_at: string }> {
   return requestJson(
     `/api/readiness/${encodeURIComponent(sessionId)}/${encodeURIComponent(docId)}`,
     {
       method: 'PATCH',
-      body: JSON.stringify({ is_completed: isCompleted }),
+      body: JSON.stringify(
+        status ? { is_completed: isCompleted, status } : { is_completed: isCompleted }
+      ),
     },
     sessionId
   );

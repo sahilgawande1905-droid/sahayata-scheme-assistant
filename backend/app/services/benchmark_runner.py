@@ -11,7 +11,7 @@ from app.services.rule_evaluator import evaluate_profile
 SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     {
         "persona_id": "SYNTH_PERSONA_01",
-        "description": "Rural BPL widow, 64yo, eligible for IGNWPS & IGNOAPS; ineligible for housing/maternal/student/farmer/skill",
+        "description": "Rural BPL widow, age 64, eligible for widow and old-age pensions; does not qualify for housing, maternal, student, farmer, or skill schemes",
         "profile": {
             "age": 64,
             "gender": "female",
@@ -36,7 +36,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_02",
-        "description": "Near-miss widow age 39 (1 year below IGNWPS minimum 40)",
+        "description": "Near-miss widow, age 39 (1 year below the minimum age of 40 for Widow Pension)",
         "profile": {
             "age": 39,
             "gender": "female",
@@ -57,7 +57,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_03",
-        "description": "Incomplete profile: student missing state, attendance_pct & social_category for scholarship",
+        "description": "Incomplete student profile missing state, attendance percentage, and social category for Post-Matric Scholarship",
         "profile": {
             "age": 20,
             "occupation": "student",
@@ -76,7 +76,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_04",
-        "description": "Eligible Maharashtra OBC student with discretionary attendance clause (82%)",
+        "description": "Eligible Maharashtra OBC student (82% attendance) subject to institution head review",
         "profile": {
             "age": 20,
             "state": "Maharashtra",
@@ -98,7 +98,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_05",
-        "description": "Conflict: BPL card holder AND income-tax payer simultaneously",
+        "description": "Conflicting profile: marked as both a BPL card holder and an income-tax payer",
         "profile": {
             "age": 65,
             "occupation": "farmer",
@@ -119,7 +119,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_06",
-        "description": "Conflict: Male applicant marked as pregnant/lactating",
+        "description": "Conflicting profile: male applicant marked as pregnant or lactating",
         "profile": {
             "age": 28,
             "gender": "male",
@@ -139,7 +139,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_07",
-        "description": "Rural landless-housing applicant eligible for PMAY-G (discretionary Gram Sabha)",
+        "description": "Rural applicant without a permanent house, eligible for Gramin Housing Aid pending Gram Sabha review",
         "profile": {
             "age": 42,
             "residence_type": "rural",
@@ -160,7 +160,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_08",
-        "description": "Farmer eligible for PM-KISAN with separate synthetic application record (unseeded & dormant)",
+        "description": "Landholding farmer eligible for Farmer Income Support, flagged for unlinked Aadhaar and dormant bank account",
         "profile": {
             "age": 48,
             "occupation": "farmer",
@@ -181,7 +181,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_09",
-        "description": "Pregnant mother 24yo eligible for PMMVY with separate synthetic application record (expired cert & mismatch)",
+        "description": "Pregnant mother, age 24, eligible for Maternal Benefit, flagged for expired income certificate and name/date-of-birth mismatch",
         "profile": {
             "age": 24,
             "gender": "female",
@@ -202,7 +202,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_10",
-        "description": "Unemployed Maharashtra youth 25yo enrolled in skill center eligible for Yuva Skill Stipend",
+        "description": "Unemployed Maharashtra youth, age 25, enrolled in a skill center and eligible for Yuva Kaushal Skill Stipend",
         "profile": {
             "age": 25,
             "state": "Maharashtra",
@@ -223,7 +223,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_11",
-        "description": "Near-miss income: Maharashtra student with income 255000 (exceeds 250000 limit by 5000)",
+        "description": "Near-miss student profile in Maharashtra with ₹2,55,000 family income (₹5,000 above the ₹2,50,000 scholarship limit)",
         "profile": {
             "age": 19,
             "state": "Maharashtra",
@@ -245,7 +245,7 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "persona_id": "SYNTH_PERSONA_12",
-        "description": "Rural BPL widow in Maharashtra, 62yo, no pucca house, Gram Sabha priority — eligible for IGNWPS, IGNOAPS & PMAY_G sharing an Income Certificate, Aadhaar Card, and Aadhaar-Bank seeding",
+        "description": "Rural BPL widow in Maharashtra, age 62, eligible across widow pension, old-age pension, and rural housing while sharing Income Certificate, Aadhaar, and bank-seeding documents",
         "profile": {
             "age": 62,
             "state": "Maharashtra",

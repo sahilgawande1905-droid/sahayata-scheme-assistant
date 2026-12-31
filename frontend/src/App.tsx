@@ -12,6 +12,7 @@ import {
 import { FooterBanner, TopBar, type ActiveTab } from './components/Layout';
 import type {
   CitizenProfile,
+  DocStatus,
   IntakeContradiction,
   LanguageCode,
   ReadinessDagResponse,
@@ -82,7 +83,10 @@ export const App: React.FC = () => {
   const [evaluations, setEvaluations] = useState<SchemeEvaluation[]>([]);
   const [riskWarnings, setRiskWarnings] = useState<RiskWarning[]>([]);
   const [dag, setDag] = useState<ReadinessDagResponse | null>(null);
+  const [checklistSchemeIds, setChecklistSchemeIds] = useState<string[]>([]);
+  const [heldDocIds, setHeldDocIds] = useState<string[]>([]);
   const [completedMap, setCompletedMap] = useState<Record<string, boolean>>({});
+  const [docStatusMap, setDocStatusMap] = useState<Record<string, DocStatus>>({});
   const [disclaimer, setDisclaimer] = useState<string | undefined>(undefined);
 
   const [restoring, setRestoring] = useState(true);
@@ -166,9 +170,11 @@ export const App: React.FC = () => {
             if (cancelled) return;
 
             const map: Record<string, boolean> = {};
+            const statusMap: Record<string, DocStatus> = {};
             const schemeIdSet = new Set<string>();
             persisted.documents.forEach((d) => {
               map[d.doc_id] = d.is_completed;
+              statusMap[d.doc_id] = d.status;
               d.selected_scheme_ids.forEach((sid) => schemeIdSet.add(sid));
             });
 
@@ -191,8 +197,11 @@ export const App: React.FC = () => {
                 scheme_ids: schemeIds,
               });
               if (cancelled) return;
+              setChecklistSchemeIds(schemeIds);
+              setHeldDocIds([]);
               setDag(dagRes);
               setCompletedMap(map);
+              setDocStatusMap(statusMap);
               setRiskWarnings(persisted.risk_warnings ?? []);
               setStep(4);
             } else {
@@ -204,6 +213,16 @@ export const App: React.FC = () => {
             }
           }
         } else if (resolvedStep === 3) {
+          if (evals.length > 0) {
+            try {
+              const persisted = await getReadinessSession(detail.session_id);
+              if (!cancelled) {
+                setRiskWarnings(persisted.risk_warnings ?? []);
+              }
+            } catch {
+              // no readiness checklist yet
+            }
+          }
           setStep(evals.length > 0 ? 3 : hasProfile ? 2 : 1);
         } else if (resolvedStep === 2) {
           setStep(hasProfile || detail.raw_input_text ? 2 : 1);
@@ -272,7 +291,10 @@ export const App: React.FC = () => {
     setEvaluations([]);
     setRiskWarnings([]);
     setDag(null);
+    setChecklistSchemeIds([]);
+    setHeldDocIds([]);
     setCompletedMap({});
+    setDocStatusMap({});
     setDisclaimer(undefined);
     setError(null);
   };
@@ -294,6 +316,13 @@ export const App: React.FC = () => {
       setFollowUpQuestions(res.follow_up_questions ?? []);
       setMissingFields(res.missing_fields ?? []);
       setAiMode(res.ai_mode);
+      setEvaluations([]);
+      setRiskWarnings([]);
+      setDag(null);
+      setChecklistSchemeIds([]);
+      setHeldDocIds([]);
+      setCompletedMap({});
+      setDocStatusMap({});
       setDisclaimer(res.disclaimer);
       setStep(2);
     } catch (err) {
@@ -340,17 +369,22 @@ export const App: React.FC = () => {
       const res = await buildReadinessDag({
         session_id: sessionId,
         scheme_ids: schemeIds,
+        already_held_doc_ids: heldDocIds,
       });
+      setChecklistSchemeIds(schemeIds);
       setDag(res);
       setDisclaimer(res.disclaimer);
 
       try {
         const persisted = await getReadinessSession(sessionId);
         const map: Record<string, boolean> = {};
+        const statusMap: Record<string, DocStatus> = {};
         persisted.documents.forEach((d) => {
           map[d.doc_id] = d.is_completed;
+          statusMap[d.doc_id] = d.status;
         });
         setCompletedMap(map);
+        setDocStatusMap(statusMap);
       } catch {
         // fresh checklist
       }
@@ -362,16 +396,48 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleToggleDoc = async (docId: string, nextVal: boolean) => {
-    if (!sessionId) return;
+  const handleToggleHeldDoc = async (docId: string) => {
+    if (!sessionId || checklistSchemeIds.length === 0) return;
+    const nextHeld = heldDocIds.includes(docId)
+      ? heldDocIds.filter((id) => id !== docId)
+      : [...heldDocIds, docId];
+    setLoading(true);
     setError(null);
-    setCompletedMap((prev) => ({ ...prev, [docId]: nextVal }));
     try {
-      await updateReadinessDoc(sessionId, docId, nextVal);
+      const res = await buildReadinessDag({
+        session_id: sessionId,
+        scheme_ids: checklistSchemeIds,
+        already_held_doc_ids: nextHeld,
+      });
+      setHeldDocIds(nextHeld);
+      setDag(res);
+      setDisclaimer(res.disclaimer);
     } catch (err) {
-      setCompletedMap((prev) => ({ ...prev, [docId]: !nextVal }));
+      setError(err instanceof Error ? err.message : 'Failed to update held documents');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdateDocStatus = async (docId: string, nextStatus: DocStatus) => {
+    if (!sessionId) return;
+    const prevStatus = docStatusMap[docId] ?? (completedMap[docId] ? 'OBTAINED' : 'PENDING');
+    const prevCompleted = completedMap[docId] ?? prevStatus === 'OBTAINED';
+    const nextCompleted = nextStatus === 'OBTAINED';
+    setError(null);
+    setDocStatusMap((prev) => ({ ...prev, [docId]: nextStatus }));
+    setCompletedMap((prev) => ({ ...prev, [docId]: nextCompleted }));
+    try {
+      await updateReadinessDoc(sessionId, docId, nextCompleted, nextStatus);
+    } catch (err) {
+      setDocStatusMap((prev) => ({ ...prev, [docId]: prevStatus }));
+      setCompletedMap((prev) => ({ ...prev, [docId]: prevCompleted }));
       setError(err instanceof Error ? err.message : 'Failed to update document status');
     }
+  };
+
+  const handleToggleDoc = async (docId: string, nextVal: boolean) => {
+    await handleUpdateDocStatus(docId, nextVal ? 'OBTAINED' : 'PENDING');
   };
 
   const handleResumeInWizard = (detail: SessionDetailResponse) => {
@@ -383,7 +449,10 @@ export const App: React.FC = () => {
     setFollowUpQuestions([]);
     setMissingFields([]);
     setDag(null);
+    setChecklistSchemeIds([]);
+    setHeldDocIds([]);
     setCompletedMap({});
+    setDocStatusMap({});
     setRiskWarnings([]);
     setError(null);
     setActiveTab('wizard');
@@ -435,6 +504,7 @@ export const App: React.FC = () => {
           {activeTab === 'wizard' && step === 3 && (
             <Step3SchemeMatches
               evaluations={evaluations}
+              riskWarnings={riskWarnings}
               onBackToDetails={() => setStep(2)}
               onOpenChecklist={(ids) => void handleOpenChecklist(ids)}
               loadingDag={loading}
@@ -447,7 +517,12 @@ export const App: React.FC = () => {
               dag={dag}
               riskWarnings={riskWarnings}
               completedMap={completedMap}
+              docStatusMap={docStatusMap}
+              heldDocIds={heldDocIds}
+              loadingDag={loading}
+              onToggleHeldDoc={(docId) => void handleToggleHeldDoc(docId)}
               onToggleDoc={(docId, val) => void handleToggleDoc(docId, val)}
+              onChangeDocStatus={(docId, status) => void handleUpdateDocStatus(docId, status)}
               onBack={() => setStep(3)}
               error={error}
             />

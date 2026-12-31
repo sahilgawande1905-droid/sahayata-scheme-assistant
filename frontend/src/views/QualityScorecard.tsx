@@ -1,8 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getBenchmark, runBenchmark } from '../api/client';
-import type { BenchmarkResponse } from '../types/api';
+import type { BenchmarkResponse, PersonaResult } from '../types/api';
 import { formatSampleProfileId } from '../utils/labels';
+
+type ScenarioOutcome = 'eligible' | 'near_miss' | 'incomplete' | 'conflict' | 'risk_flagged';
+
+function getScenarioOutcome(row: PersonaResult): ScenarioOutcome {
+  const desc = row.description.toLowerCase();
+  const statuses = Object.values(row.expected_statuses ?? row.actual_statuses);
+  if (desc.includes('flagged') || desc.includes('dormant') || desc.includes('mismatch')) {
+    return 'risk_flagged';
+  }
+  if (statuses.includes('CONFLICT')) return 'conflict';
+  if (statuses.includes('ELIGIBLE')) return 'eligible';
+  if (desc.includes('near-miss')) return 'near_miss';
+  if (statuses.includes('INCOMPLETE')) return 'incomplete';
+  return 'near_miss';
+}
 
 export const QualityScorecard: React.FC = () => {
   const { t, i18n } = useTranslation();
@@ -43,6 +58,44 @@ export const QualityScorecard: React.FC = () => {
   };
 
   const totalCount = data?.total_personas ?? 12;
+  const schemesPerProfile =
+    data && data.persona_results.length > 0
+      ? Object.keys(data.persona_results[0].expected_statuses ?? {}).length || 7
+      : 7;
+  const totalChecks = totalCount * schemesPerProfile;
+  const matchedChecks = data
+    ? Math.round((data.eligibility_accuracy_pct / 100) * totalChecks)
+    : totalChecks;
+
+  const outcomePill = (outcome: ScenarioOutcome) => {
+    switch (outcome) {
+      case 'eligible':
+        return {
+          label: t('outcomeEligible'),
+          cls: 'bg-emerald-surface text-on-emerald-surface border-emerald-border',
+        };
+      case 'near_miss':
+        return {
+          label: t('outcomeNearMiss'),
+          cls: 'bg-slate-surface text-on-slate-surface border-slate-border',
+        };
+      case 'incomplete':
+        return {
+          label: t('outcomeIncomplete'),
+          cls: 'bg-amber-surface text-on-amber-surface border-amber-border',
+        };
+      case 'conflict':
+        return {
+          label: t('outcomeConflict'),
+          cls: 'bg-coral-surface text-on-coral-surface border-coral-border',
+        };
+      case 'risk_flagged':
+        return {
+          label: t('outcomeRiskFlagged'),
+          cls: 'bg-amber-surface text-on-amber-surface border-amber-border',
+        };
+    }
+  };
 
   return (
     <main className="flex-1 max-w-6xl w-full mx-auto px-lg py-2xl flex flex-col gap-lg">
@@ -83,14 +136,14 @@ export const QualityScorecard: React.FC = () => {
                 {t('schemeMatchAccuracy')}
               </span>
               <span className="font-headline text-headline-lg text-emerald tabular-nums">
-                {data.eligibility_accuracy_pct}%{' '}
-                {t('profilesCount', {
-                  passed: data.passed_personas,
-                  total: data.total_personas,
-                })}
+                {data.eligibility_accuracy_pct}%
               </span>
               <p className="font-body text-body-sm text-on-surface-subtle">
-                {t('accuracySubtext', { count: data.total_personas })}
+                {t('accuracyChecksSubtext', {
+                  matched: matchedChecks,
+                  total: totalChecks,
+                  count: data.total_personas,
+                })}
               </p>
             </article>
 
@@ -135,25 +188,35 @@ export const QualityScorecard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-subtle font-body text-body-md">
-                {data.persona_results.map((row) => (
-                  <tr key={row.persona_id}>
-                    <td className="px-lg py-md text-on-surface font-label text-label-md">
-                      {formatSampleProfileId(row.persona_id, i18n.language)}
-                    </td>
-                    <td className="px-lg py-md text-on-surface-subtle">{row.description}</td>
-                    <td className="px-lg py-md">
-                      <span
-                        className={
-                          row.passed
-                            ? 'px-md py-xs rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm'
-                            : 'px-md py-xs rounded-full bg-coral-surface text-on-coral-surface border border-coral-border font-label text-label-sm'
-                        }
-                      >
-                        {row.passed ? t('passedLabel') : t('failedLabel')}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {data.persona_results.map((row) => {
+                  const outcome = outcomePill(getScenarioOutcome(row));
+                  return (
+                    <tr key={row.persona_id}>
+                      <td className="px-lg py-md text-on-surface font-label text-label-md whitespace-nowrap">
+                        {formatSampleProfileId(row.persona_id, i18n.language)}
+                      </td>
+                      <td className="px-lg py-md text-on-surface-subtle">{row.description}</td>
+                      <td className="px-lg py-md">
+                        <div className="flex flex-wrap items-center gap-xs">
+                          <span
+                            className={`px-sm py-0.5 rounded-full border font-label text-label-sm whitespace-nowrap ${outcome.cls}`}
+                          >
+                            {outcome.label}
+                          </span>
+                          <span
+                            className={
+                              row.passed
+                                ? 'px-sm py-0.5 rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm whitespace-nowrap'
+                                : 'px-sm py-0.5 rounded-full bg-coral-surface text-on-coral-surface border border-coral-border font-label text-label-sm whitespace-nowrap'
+                            }
+                          >
+                            {row.passed ? t('verifiedLabel') : t('needsReviewLabel')}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

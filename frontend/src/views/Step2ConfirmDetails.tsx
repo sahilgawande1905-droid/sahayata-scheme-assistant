@@ -88,6 +88,15 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
   const [attendanceText, setAttendanceText] = useState<string>(
     profile.attendance_pct != null ? String(profile.attendance_pct) : ''
   );
+  const hasPreSubValues = Boolean(
+    profile.aadhaar_bank_seeded != null ||
+      profile.bank_account_status ||
+      (profile.expired_certificates && profile.expired_certificates.length > 0) ||
+      profile.name_dob_mismatch != null ||
+      profile.application_record_id ||
+      missingFields.includes('aadhaar_bank_seeded')
+  );
+  const [riskPanelOpen, setRiskPanelOpen] = useState<boolean>(hasPreSubValues);
 
   useEffect(() => {
     const currentParsed = parseAttendanceOrNull(attendanceText);
@@ -95,6 +104,14 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
       setAttendanceText(profile.attendance_pct != null ? String(profile.attendance_pct) : '');
     }
   }, [profile.attendance_pct]);
+
+  const toggleExpiredCert = (docId: string) => {
+    const current = profile.expired_certificates ?? [];
+    const next = current.includes(docId)
+      ? current.filter((id) => id !== docId)
+      : [...current, docId];
+    updateField('expired_certificates', next.length > 0 ? next : null);
+  };
 
   const updateField = <K extends keyof CitizenProfile>(key: K, val: CitizenProfile[K]) => {
     onChangeProfile({ ...profile, [key]: val });
@@ -513,23 +530,6 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
           <h2 className="font-headline text-headline-md text-on-surface">{t('bankAndDocs')}</h2>
         </header>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
-          <div className={`flex flex-col gap-xs ${fieldHighlightClass('aadhaar_bank_seeded')}`}>
-            <div className="flex items-center justify-between gap-xs">
-              <span className="font-label text-label-md text-on-surface">
-                {t('aadhaarBankQuestion')}
-              </span>
-              {missingBadge('aadhaar_bank_seeded')}
-            </div>
-            <TriToggle
-              label={t('aadhaarBankAria')}
-              value={profile.aadhaar_bank_seeded}
-              onChange={(v) => updateField('aadhaar_bank_seeded', v)}
-              yesLabel={t('yes')}
-              noLabel={t('no')}
-              unsureLabel={t('notSure')}
-            />
-          </div>
-
           <div className={`flex flex-col gap-xs ${fieldHighlightClass('owns_cultivable_land')}`}>
             <div className="flex items-center justify-between gap-xs">
               <span className="font-label text-label-md text-on-surface">
@@ -612,6 +612,165 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </label>
         </div>
+      </section>
+
+      {/* Collapsible Pre-Submission Bank & Document Check (Optional) */}
+      <section className="bg-surface-card border border-outline-subtle rounded-lg p-xl shadow-sm flex flex-col gap-md">
+        <button
+          type="button"
+          aria-expanded={riskPanelOpen}
+          onClick={() => setRiskPanelOpen((prev) => !prev)}
+          className="w-full flex items-center justify-between gap-md text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary rounded-md"
+        >
+          <div className="flex flex-col gap-0.5">
+            <span className="font-headline text-headline-md text-on-surface">
+              {t('preSubCheckTitle')}
+            </span>
+            <span className="font-body text-body-sm text-on-surface-subtle">
+              {t('preSubCheckSubtitle')}
+            </span>
+          </div>
+          <span
+            className="material-symbols-outlined text-headline-md text-primary shrink-0"
+            aria-hidden="true"
+          >
+            {riskPanelOpen ? 'expand_less' : 'expand_more'}
+          </span>
+        </button>
+
+        {riskPanelOpen && (
+          <div className="pt-md border-t border-outline-subtle grid grid-cols-1 md:grid-cols-2 gap-lg">
+            <div className={`flex flex-col gap-xs ${fieldHighlightClass('aadhaar_bank_seeded')}`}>
+              <div className="flex items-center justify-between gap-xs">
+                <span className="font-label text-label-md text-on-surface">
+                  {t('aadhaarBankQuestion')}
+                </span>
+                {missingBadge('aadhaar_bank_seeded')}
+              </div>
+              <TriToggle
+                label={t('aadhaarBankAria')}
+                value={profile.aadhaar_bank_seeded}
+                onChange={(v) => updateField('aadhaar_bank_seeded', v)}
+                yesLabel={t('yes')}
+                noLabel={t('no')}
+                unsureLabel={t('notSure')}
+              />
+            </div>
+
+            <div className="flex flex-col gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('bankStatusLabel')}
+              </span>
+              <div className="grid grid-cols-3 gap-sm" role="group" aria-label={t('bankStatusLabel')}>
+                {[
+                  { label: t('bankStatusActive'), val: 'active' as string | null },
+                  { label: t('bankStatusDormant'), val: 'dormant' as string | null },
+                  { label: t('notSure'), val: null },
+                ].map((opt) => {
+                  const current = profile.bank_account_status
+                    ? ['dormant', 'blocked', 'frozen'].includes(profile.bank_account_status.toLowerCase())
+                      ? 'dormant'
+                      : profile.bank_account_status.toLowerCase()
+                    : null;
+                  const active = current === opt.val;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => updateField('bank_account_status', opt.val)}
+                      className={
+                        active
+                          ? 'px-sm py-sm rounded-DEFAULT bg-primary text-on-primary font-label text-label-sm border border-primary transition-colors duration-150'
+                          : 'px-sm py-sm rounded-DEFAULT bg-surface-card text-on-surface-subtle font-label text-label-sm border border-outline hover:bg-surface-subtle transition-colors duration-150'
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-xs md:col-span-2">
+              <span className="font-label text-label-md text-on-surface">
+                {t('demographicMismatchLabel')}
+              </span>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-3 gap-sm max-w-2xl"
+                role="group"
+                aria-label={t('demographicMismatchLabel')}
+              >
+                {[
+                  { label: t('demographicMatch'), val: false as boolean | null },
+                  { label: t('demographicMismatchFound'), val: true as boolean | null },
+                  { label: t('notSure'), val: null },
+                ].map((opt) => {
+                  const current = profile.name_dob_mismatch ?? null;
+                  const active = current === opt.val;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => updateField('name_dob_mismatch', opt.val)}
+                      className={
+                        active
+                          ? 'px-sm py-sm rounded-DEFAULT bg-primary text-on-primary font-label text-label-sm border border-primary transition-colors duration-150'
+                          : 'px-sm py-sm rounded-DEFAULT bg-surface-card text-on-surface-subtle font-label text-label-sm border border-outline hover:bg-surface-subtle transition-colors duration-150'
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('expiredCertsLabel')}
+              </span>
+              <div className="flex flex-wrap gap-md pt-xs">
+                {[
+                  { id: 'DOC_INCOME_CERT', label: t('certIncome') },
+                  { id: 'DOC_CASTE_CERT', label: t('certCaste') },
+                  { id: 'DOC_DOMICILE', label: t('certDomicile') },
+                ].map((cert) => {
+                  const checked = (profile.expired_certificates ?? []).includes(cert.id);
+                  return (
+                    <label
+                      key={cert.id}
+                      className="inline-flex items-center gap-xs font-body text-body-sm text-on-surface cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleExpiredCert(cert.id)}
+                        className="w-4 h-4 rounded-sm border-outline text-primary focus:ring-primary"
+                      />
+                      <span>{cert.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="flex flex-col gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('appRecordLabel')}
+              </span>
+              <select
+                value={profile.application_record_id ?? ''}
+                onChange={(e) => updateField('application_record_id', e.target.value || null)}
+                className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+              >
+                <option value="">{t('appRecordNone')}</option>
+                <option value="APP_REC_CLEAN">{t('appRecordClean')}</option>
+                <option value="APP_REC_08">{t('appRecord08')}</option>
+                <option value="APP_REC_09">{t('appRecord09')}</option>
+              </select>
+            </label>
+          </div>
+        )}
       </section>
 
       {error && (

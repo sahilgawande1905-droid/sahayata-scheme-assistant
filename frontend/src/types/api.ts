@@ -82,6 +82,7 @@ export interface SchemeEvaluation {
   source_label: string;
   status: 'ELIGIBLE' | 'INELIGIBLE' | 'INCOMPLETE' | 'CONFLICT';
   discretionary: boolean;
+  discretionary_flags?: string[];
   citations: Citation[];
   missing_fields: string[];
   conflicts: ConflictItem[];
@@ -130,12 +131,14 @@ export interface ReadinessDagResponse {
   disclaimer: string;
 }
 
+export type DocStatus = 'PENDING' | 'IN_PROGRESS' | 'OBTAINED' | 'BLOCKED';
+
 export interface ReadinessDocStatus {
   doc_id: string;
   name: string;
   issuing_office: string;
   avg_wait_days: number;
-  status: 'PENDING' | 'IN_PROGRESS' | 'OBTAINED' | 'BLOCKED';
+  status: DocStatus;
   is_completed: boolean;
   selected_scheme_ids: string[];
   updated_at: string;

@@ -12,11 +12,11 @@ const resources = {
       startNewCheck: 'Start New Check',
       restoringSession: 'Restoring your saved check...',
       disclaimer: 'Guidance only - not a guarantee of official approval.',
-      practiceMode: 'Sahayata Guide • Private practice mode',
+      practiceMode: 'Local demonstration rules — not a live government portal',
 
       // Step 1
-      step1Badge: 'Step 1 of 3 • Tell Us About Yourself',
-      privacyBadge: 'No real ID numbers needed. Private practice mode.',
+      step1Badge: 'Step 1 of 4 • Tell Us About Yourself',
+      privacyBadge: 'No Aadhaar or personal ID numbers needed',
       step1Headline: 'Find government schemes you may qualify for — in simple words',
       step1Subtext:
         'Describe your family situation below. You do not need to know any scheme names.',
@@ -34,7 +34,7 @@ const resources = {
       preset5Label: 'Resident from Karnataka checking local rules',
 
       // Step 2
-      step2Badge: 'Step 2 of 3 • Confirm Your Details',
+      step2Badge: 'Step 2 of 4 • Confirm Your Details',
       extractorLabel: 'Guide',
       smartGuide: 'Smart Guide',
       standardGuide: 'Standard Guide',
@@ -94,11 +94,29 @@ const resources = {
       skillCenterQuestion: 'Enrolled in a district skill center?',
       skillCenterAria: 'Skill center enrolled',
       attendanceLabel: 'School / college attendance (%)',
+      preSubCheckTitle: 'Pre-Submission Bank & Document Check (Optional)',
+      preSubCheckSubtitle:
+        'Check common bank seeding, KYC, and certificate issues before applying',
+      bankStatusLabel: 'Bank account status',
+      bankStatusActive: 'Active',
+      bankStatusDormant: 'Dormant or Inactive',
+      demographicMismatchLabel: 'Name or birth date across documents',
+      demographicMatch: 'Details match across documents',
+      demographicMismatchFound: 'Name or DOB mismatch found',
+      expiredCertsLabel: 'Any expired certificates?',
+      certIncome: 'Income Certificate',
+      certCaste: 'Caste Certificate',
+      certDomicile: 'Domicile Certificate',
+      appRecordLabel: 'Link Sample Application Record (Mock Validation)',
+      appRecordNone: 'None',
+      appRecordClean: 'APP_REC_CLEAN — Clean Record (No Blockers)',
+      appRecord08: 'APP_REC_08 — Unlinked Bank & Inactive Account',
+      appRecord09: 'APP_REC_09 — Expired Certificate & Name Mismatch',
       evaluatingBtn: 'Evaluating...',
       confirmBtn: 'Looks Right — See My Schemes',
 
       // Step 3
-      step3Badge: 'Step 3 of 3 • Your Scheme Matches',
+      step3Badge: 'Step 3 of 4 • Your Scheme Matches',
       changeDetails: 'Change my details',
       step3Headline: 'Schemes matched to your details',
       step3Subtext:
@@ -116,6 +134,9 @@ const resources = {
       discretionaryBadge: 'Final approval reviewed by local officer',
       whyThisResult: 'Why this result? (View rule date)',
       effectiveFrom: 'Effective from {{date}}',
+      ruleSnapshotDate: 'Rule snapshot: {{date}}',
+      localOfficerReviewTitle: 'Local Officer Verification Required',
+      preSubRisksTitle: 'Pre-Submission Rejection Risks to Fix Before Applying',
       ruleDateAndRef: 'Rule date & reference',
       planningBtn: 'Planning...',
       viewChecklistBtn: 'View My Office & Document Checklist',
@@ -130,6 +151,7 @@ const resources = {
       updateDetail: 'Update Detail',
 
       // Step 4
+      step4Badge: 'Step 4 of 4 • Document & Office Plan',
       backToMatches: 'Back to Your Scheme Matches',
       progressSaved: 'Progress is saved automatically.',
       visitPlanHeadline: 'Your Document & Office Visit Plan',
@@ -138,6 +160,19 @@ const resources = {
       visitPlanSummary_other:
         '{{count}} Documents Needed • Estimated Wait: ~{{days}} Days • {{shared}} Shared Certificates Save Extra Trips',
       fixBeforeApply: 'Fix Before You Apply',
+      visitOrderLabel: 'Visit {{num}}',
+      criticalWaitPathBadge: 'Critical wait path',
+      alreadyHeldTitle: 'Already have some of these documents?',
+      alreadyHeldHint:
+        'Select documents you already have to update office visits and wait times.',
+      allDocsHeldTitle: 'You already have every required document!',
+      allDocsHeldSubtext:
+        'Uncheck any document above if you still need to collect or renew it.',
+      docStatusLabel: 'Document status',
+      docStatusPending: 'Pending',
+      docStatusInProgress: 'In Progress',
+      docStatusObtained: 'Obtained',
+      docStatusBlocked: 'Blocked',
       officeDocsCount_one: '{{count}} document at this office',
       officeDocsCount_other: '{{count}} documents at this office',
       waitAndFees: '~{{days}} days • ₹{{fees}}',
@@ -172,8 +207,16 @@ const resources = {
         'This earlier case is locked for direct edits. Save your corrected details as a new case copy?',
       saveNewCaseCopyBtn: 'Save as New Case Copy',
       savingNewCaseCopyBtn: 'Saving new copy...',
-      openInReviewGate: 'Open Session in Review Gate',
+      openInReviewGate: 'Review & Edit Profile',
       selectSessionPrompt: 'Select a saved session on the left to inspect details.',
+      draftCaseHeadline: 'Draft Case',
+      confirmedCaseHeadline: 'Confirmed Case',
+      caseIdLabel: 'Case {{id}}',
+      profileSummaryTitle: 'Citizen Profile Summary',
+      schemesEvaluatedTitle: 'Schemes & Eligibility Summary',
+      noEvaluationsYet: 'Not evaluated yet. Click "Review & Edit Profile" to run a scheme check.',
+      riskWarningsTitle: 'Pre-Submission Risk Warnings',
+      noRiskWarnings: 'No bank or document blockers flagged for this case.',
       citizenHandoutTitle: 'Citizen Handout',
       checklistProgressMsg:
         'Checklist progress: {{completed}}/{{total}} documents ({{pct}}%).',
@@ -190,6 +233,7 @@ const resources = {
       schemeMatchAccuracy: 'Scheme Match Accuracy',
       profilesCount: '({{passed}}/{{total}} profiles)',
       accuracySubtext: 'Evaluated across all 7 schemes on {{count}} sample profiles.',
+      accuracyChecksSubtext: '{{matched}}/{{total}} scheme checks across {{count}} sample profiles',
       checklistCompleteness: 'Checklist Completeness',
       checklistCompletenessSubtext:
         'Every required document is included in your office visit plan.',
@@ -201,6 +245,13 @@ const resources = {
       statusCol: 'Status',
       passedLabel: 'Passed',
       failedLabel: 'Failed',
+      verifiedLabel: 'Verified',
+      needsReviewLabel: 'Needs Review',
+      outcomeEligible: 'Eligible',
+      outcomeNearMiss: 'Near-Miss',
+      outcomeIncomplete: 'Incomplete',
+      outcomeConflict: 'Conflict',
+      outcomeRiskFlagged: 'Risk Flagged',
     },
   },
   hi: {
@@ -214,11 +265,11 @@ const resources = {
       restoringSession: 'आपका सहेजा गया सत्र वापस लाया जा रहा है...',
       disclaimer:
         'केवल मार्गदर्शन के लिए — यह आधिकारिक स्वीकृति का आश्वासन या प्रमाण नहीं है। अंतिम निर्णय संबंधित कार्यालय द्वारा किया जाता है।',
-      practiceMode: 'सहायता गाइड • निजी अभ्यास मोड',
+      practiceMode: 'स्थानीय प्रदर्शन नियम — यह कोई लाइव सरकारी पोर्टल नहीं है',
 
       // Step 1
-      step1Badge: 'चरण 1 / 3 • अपने बारे में बताएं',
-      privacyBadge: 'असली आईडी नंबर की आवश्यकता नहीं। निजी अभ्यास मोड।',
+      step1Badge: 'चरण 1 / 4 • अपने बारे में बताएं',
+      privacyBadge: 'आधार या व्यक्तिगत पहचान संख्या की आवश्यकता नहीं',
       step1Headline: 'सरल शब्दों में जानें कि आप किन सरकारी योजनाओं के पात्र हो सकते हैं',
       step1Subtext:
         'नीचे अपने परिवार की स्थिति लिखें। आपको किसी योजना का नाम जानने की ज़रूरत नहीं है।',
@@ -236,7 +287,7 @@ const resources = {
       preset5Label: 'स्थानीय नियम देखने वाले कर्नाटक के निवासी',
 
       // Step 2
-      step2Badge: 'चरण 2 / 3 • विवरण की पुष्टि करें',
+      step2Badge: 'चरण 2 / 4 • विवरण की पुष्टि करें',
       extractorLabel: 'मार्गदर्शक',
       smartGuide: 'स्मार्ट गाइड',
       standardGuide: 'सामान्य गाइड',
@@ -296,11 +347,29 @@ const resources = {
       skillCenterQuestion: 'क्या आप जिला कौशल केंद्र में नामांकित हैं?',
       skillCenterAria: 'कौशल केंद्र नामांकन',
       attendanceLabel: 'स्कूल / कॉलेज उपस्थिति (%)',
+      preSubCheckTitle: 'आवेदन-पूर्व बैंक और दस्तावेज़ जांच (वैकल्पिक)',
+      preSubCheckSubtitle:
+        'आवेदन से पहले बैंक सीडिंग, केवाईसी और प्रमाणपत्र संबंधी सामान्य समस्याएँ जांचें',
+      bankStatusLabel: 'बैंक खाते की स्थिति',
+      bankStatusActive: 'सक्रिय (Active)',
+      bankStatusDormant: 'निष्क्रिय या बंद (Dormant)',
+      demographicMismatchLabel: 'दस्तावेज़ों में नाम या जन्म तिथि',
+      demographicMatch: 'सभी दस्तावेज़ों में विवरण मेल खाता है',
+      demographicMismatchFound: 'नाम या जन्म तिथि में अंतर पाया गया',
+      expiredCertsLabel: 'क्या कोई प्रमाणपत्र समाप्त (Expired) हो गया है?',
+      certIncome: 'आय प्रमाणपत्र',
+      certCaste: 'जाति प्रमाणपत्र',
+      certDomicile: 'निवास प्रमाणपत्र',
+      appRecordLabel: 'नमूना आवेदन रिकॉर्ड जोड़ें (मॉक सत्यापन)',
+      appRecordNone: 'कोई नहीं',
+      appRecordClean: 'APP_REC_CLEAN — स्वच्छ रिकॉर्ड (कोई बाधा नहीं)',
+      appRecord08: 'APP_REC_08 — असंबद्ध बैंक और निष्क्रिय खाता',
+      appRecord09: 'APP_REC_09 — समाप्त प्रमाणपत्र और नाम अंतर',
       evaluatingBtn: 'जांच हो रही है...',
       confirmBtn: 'सब सही है — मेरी योजनाएँ देखें',
 
       // Step 3
-      step3Badge: 'चरण 3 / 3 • आपकी योजनाएँ',
+      step3Badge: 'चरण 3 / 4 • आपकी योजनाएँ',
       changeDetails: 'विवरण बदलें',
       step3Headline: 'आपके विवरण के अनुसार योजनाएँ',
       step3Subtext:
@@ -318,6 +387,9 @@ const resources = {
       discretionaryBadge: 'अंतिम निर्णय स्थानीय अधिकारी की समीक्षा पर निर्भर है',
       whyThisResult: 'यह परिणाम क्यों? (नियम तिथि देखें)',
       effectiveFrom: 'लागू तिथि: {{date}}',
+      ruleSnapshotDate: 'नियम स्नैपशॉट: {{date}}',
+      localOfficerReviewTitle: 'स्थानीय अधिकारी सत्यापन आवश्यक',
+      preSubRisksTitle: 'आवेदन से पहले दूर करने योग्य जोखिम',
       ruleDateAndRef: 'नियम तिथि और संदर्भ',
       planningBtn: 'योजना बनाई जा रही है...',
       viewChecklistBtn: 'दस्तावेज़ और कार्यालय सूची देखें',
@@ -332,6 +404,7 @@ const resources = {
       updateDetail: 'विवरण सुधारें',
 
       // Step 4
+      step4Badge: 'चरण 4 / 4 • दस्तावेज़ और कार्यालय योजना',
       backToMatches: 'योजना परिणामों पर वापस जाएँ',
       progressSaved: 'आपकी प्रगति स्वतः सहेजी जाती है।',
       visitPlanHeadline: 'आपकी दस्तावेज़ और कार्यालय यात्रा योजना',
@@ -340,6 +413,19 @@ const resources = {
       visitPlanSummary_other:
         '{{count}} दस्तावेज़ आवश्यक • अनुमानित समय: ~{{days}} दिन • {{shared}} साझा प्रमाणपत्रों से अतिरिक्त चक्कर बचते हैं',
       fixBeforeApply: 'आवेदन से पहले सुधारें',
+      visitOrderLabel: 'यात्रा {{num}}',
+      criticalWaitPathBadge: 'मुख्य प्रतीक्षा मार्ग',
+      alreadyHeldTitle: 'क्या इनमें से कुछ दस्तावेज़ आपके पास पहले से हैं?',
+      alreadyHeldHint:
+        'कार्यालय यात्राएँ और प्रतीक्षा समय अपडेट करने के लिए पहले से मौजूद दस्तावेज़ चुनें।',
+      allDocsHeldTitle: 'आपके पास सभी आवश्यक दस्तावेज़ पहले से मौजूद हैं!',
+      allDocsHeldSubtext:
+        'यदि कोई दस्तावेज़ अभी बनवाना या नवीनीकृत कराना है तो ऊपर से हटा दें।',
+      docStatusLabel: 'दस्तावेज़ स्थिति',
+      docStatusPending: 'लंबित',
+      docStatusInProgress: 'प्रगति पर',
+      docStatusObtained: 'प्राप्त',
+      docStatusBlocked: 'अवरुद्ध',
       officeDocsCount_one: 'इस कार्यालय में {{count}} दस्तावेज़',
       officeDocsCount_other: 'इस कार्यालय में {{count}} दस्तावेज़',
       waitAndFees: '~{{days}} दिन • ₹{{fees}}',
@@ -374,8 +460,16 @@ const resources = {
         'यह पिछला मामला सीधे संपादन के लिए लॉक है। क्या आप अपने सुधारे हुए विवरण को एक नए मामले की प्रति के रूप में सहेजना चाहते हैं?',
       saveNewCaseCopyBtn: 'नए मामले की प्रति के रूप में सहेजें',
       savingNewCaseCopyBtn: 'नई प्रति सहेजी जा रही है...',
-      openInReviewGate: 'समीक्षा चरण में सत्र खोलें',
+      openInReviewGate: 'प्रोफ़ाइल समीक्षा और संपादन करें',
       selectSessionPrompt: 'विवरण देखने के लिए बाईं ओर से कोई सहेजा गया सत्र चुनें।',
+      draftCaseHeadline: 'ड्राफ़्ट मामला',
+      confirmedCaseHeadline: 'पुष्ट मामला',
+      caseIdLabel: 'संदर्भ {{id}}',
+      profileSummaryTitle: 'नागरिक प्रोफ़ाइल सारांश',
+      schemesEvaluatedTitle: 'योजना और पात्रता सारांश',
+      noEvaluationsYet: 'अभी मूल्यांकन नहीं हुआ है। जांच चलाने के लिए "प्रोफ़ाइल समीक्षा और संपादन करें" पर क्लिक करें।',
+      riskWarningsTitle: 'आवेदन-पूर्व जोखिम चेतावनियाँ',
+      noRiskWarnings: 'इस मामले के लिए कोई बैंक या दस्तावेज़ बाधा नहीं मिली।',
       citizenHandoutTitle: 'नागरिक हैंडआउट',
       checklistProgressMsg: 'सूची प्रगति: {{completed}}/{{total}} दस्तावेज़ ({{pct}}%)।',
       matchedSchemesMsg:
@@ -391,6 +485,7 @@ const resources = {
       schemeMatchAccuracy: 'योजना मिलान सटीकता',
       profilesCount: '({{passed}}/{{total}} प्रोफ़ाइल)',
       accuracySubtext: '{{count}} नमूना प्रोफ़ाइलों पर सभी 7 योजनाओं की जांच की गई।',
+      accuracyChecksSubtext: '{{count}} नमूना प्रोफ़ाइलों में {{matched}}/{{total}} योजना जांच',
       checklistCompleteness: 'दस्तावेज़ सूची पूर्णता',
       checklistCompletenessSubtext:
         'हर आवश्यक दस्तावेज़ आपकी कार्यालय यात्रा योजना में शामिल है।',
@@ -402,6 +497,13 @@ const resources = {
       statusCol: 'स्थिति',
       passedLabel: 'उत्तीर्ण',
       failedLabel: 'असफल',
+      verifiedLabel: 'सत्यापित',
+      needsReviewLabel: 'समीक्षा आवश्यक',
+      outcomeEligible: 'पात्र',
+      outcomeNearMiss: 'निकट-अपात्र',
+      outcomeIncomplete: 'अपूर्ण',
+      outcomeConflict: 'विरोधाभास',
+      outcomeRiskFlagged: 'जोखिम चिह्नित',
     },
   },
   mr: {
@@ -415,11 +517,11 @@ const resources = {
       restoringSession: 'तुमची जतन केलेली माहिती परत आणली जात आहे...',
       disclaimer:
         'केवळ मार्गदर्शनासाठी — ही अधिकृत मंजुरी किंवा खात्री नाही. अंतिम निर्णय संबंधित कार्यालयाकडून घेतला जातो.',
-      practiceMode: 'सहायता गाईड • खाजगी सराव मोड',
+      practiceMode: 'स्थानिक प्रात्यक्षिक नियम — हे थेट सरकारी पोर्टल नाही',
 
       // Step 1
-      step1Badge: 'पायरी 1 / 3 • तुमची माहिती सांगा',
-      privacyBadge: 'खऱ्या ओळखपत्रांची गरज नाही. खाजगी सराव मोड.',
+      step1Badge: 'पायरी 1 / 4 • तुमची माहिती सांगा',
+      privacyBadge: 'आधार किंवा वैयक्तिक ओळख क्रमांकाची गरज नाही',
       step1Headline: 'सोप्या शब्दांत जाणून घ्या तुम्ही कोणत्या सरकारी योजनांसाठी पात्र असू शकता',
       step1Subtext:
         'खाली तुमच्या कुटुंबाची परिस्थिती लिहा. तुम्हाला कोणत्याही योजनेचे नाव माहीत असण्याची गरज नाही.',
@@ -437,7 +539,7 @@ const resources = {
       preset5Label: 'स्थानिक नियम तपासणारा कर्नाटकमधील रहिवासी',
 
       // Step 2
-      step2Badge: 'पायरी 2 / 3 • तपशिलाची पुष्टी करा',
+      step2Badge: 'पायरी 2 / 4 • तपशिलाची पुष्टी करा',
       extractorLabel: 'मार्गदर्शक',
       smartGuide: 'स्मार्ट गाईड',
       standardGuide: 'सामान्य गाईड',
@@ -497,11 +599,29 @@ const resources = {
       skillCenterQuestion: 'जिल्हा कौशल्य केंद्रात नाव नोंदवले आहे का?',
       skillCenterAria: 'कौशल्य केंद्र नोंदणी',
       attendanceLabel: 'शाळा / महाविद्यालय उपस्थिती (%)',
+      preSubCheckTitle: 'अर्ज-पूर्व बँक आणि कागदपत्र तपासणी (ऐच्छिक)',
+      preSubCheckSubtitle:
+        'अर्ज करण्यापूर्वी बँक लिंकिंग, केवायसी आणि प्रमाणपत्रांच्या सामान्य अडचणी तपासा',
+      bankStatusLabel: 'बँक खात्याची स्थिती',
+      bankStatusActive: 'सक्रिय (Active)',
+      bankStatusDormant: 'निष्क्रिय किंवा बंद (Dormant)',
+      demographicMismatchLabel: 'कागदपत्रांवरील नाव किंवा जन्मतारीख',
+      demographicMatch: 'सर्व कागदपत्रांवर तपशील जुळतो',
+      demographicMismatchFound: 'नाव किंवा जन्मतारखेत तफावत आढळली',
+      expiredCertsLabel: 'कोणत्याही प्रमाणपत्राची मुदत संपली आहे का?',
+      certIncome: 'उत्पन्न प्रमाणपत्र',
+      certCaste: 'जात प्रमाणपत्र',
+      certDomicile: 'अधिवास (Domicile) प्रमाणपत्र',
+      appRecordLabel: 'नमुना अर्ज नोंद जोडा (मॉक पडताळणी)',
+      appRecordNone: 'काहीही नाही',
+      appRecordClean: 'APP_REC_CLEAN — स्वच्छ नोंद (अडथळा नाही)',
+      appRecord08: 'APP_REC_08 — न जोडलेले बँक आणि निष्क्रिय खाते',
+      appRecord09: 'APP_REC_09 — मुदत संपलेले प्रमाणपत्र आणि नावात तफावत',
       evaluatingBtn: 'तपासत आहे...',
       confirmBtn: 'सर्व बरोबर आहे — माझ्या योजना पहा',
 
       // Step 3
-      step3Badge: 'पायरी 3 / 3 • तुमच्या योजना',
+      step3Badge: 'पायरी 3 / 4 • तुमच्या योजना',
       changeDetails: 'तपशील बदला',
       step3Headline: 'तुमच्या तपशिलाशी जुळणाऱ्या योजना',
       step3Subtext:
@@ -519,6 +639,9 @@ const resources = {
       discretionaryBadge: 'अंतिम मंजुरी स्थानिक अधिकाऱ्याच्या तपासणीवर अवलंबून आहे',
       whyThisResult: 'हा निकाल का? (नियम तारीख पहा)',
       effectiveFrom: 'लागू तारीख: {{date}}',
+      ruleSnapshotDate: 'नियम तारीख: {{date}}',
+      localOfficerReviewTitle: 'स्थानिक अधिकारी पडताळणी आवश्यक',
+      preSubRisksTitle: 'अर्ज करण्यापूर्वी दूर करावयाचे संभाव्य धोके',
       ruleDateAndRef: 'नियम तारीख आणि संदर्भ',
       planningBtn: 'नियोजन सुरू आहे...',
       viewChecklistBtn: 'कार्यालय आणि कागदपत्र यादी पहा',
@@ -533,6 +656,7 @@ const resources = {
       updateDetail: 'तपशील दुरुस्त करा',
 
       // Step 4
+      step4Badge: 'पायरी 4 / 4 • कागदपत्रे आणि कार्यालय योजना',
       backToMatches: 'तुमच्या योजना निकालांकडे परत जा',
       progressSaved: 'तुमची प्रगती आपोआप जतन होते.',
       visitPlanHeadline: 'तुमची कागदपत्रे आणि कार्यालय भेट योजना',
@@ -541,6 +665,19 @@ const resources = {
       visitPlanSummary_other:
         '{{count}} कागदपत्रे आवश्यक • अंदाजे वेळ: ~{{days}} दिवस • {{shared}} सामायिक प्रमाणपत्रांमुळे अतिरिक्त फेऱ्या वाचतात',
       fixBeforeApply: 'अर्ज करण्यापूर्वी हे दुरुस्त करा',
+      visitOrderLabel: 'भेट {{num}}',
+      criticalWaitPathBadge: 'मुख्य प्रतीक्षा टप्पा',
+      alreadyHeldTitle: 'यापैकी काही कागदपत्रे तुमच्याकडे आधीपासून आहेत का?',
+      alreadyHeldHint:
+        'कार्यालय भेटी आणि लागणारा वेळ अपडेट करण्यासाठी आधीपासून असलेली कागदपत्रे निवडा.',
+      allDocsHeldTitle: 'तुमच्याकडे सर्व आवश्यक कागदपत्रे आधीपासून आहेत!',
+      allDocsHeldSubtext:
+        'जर कोणतेही कागदपत्र अजून काढायचे किंवा नूतनीकरण करायचे असेल तर वरून काढा.',
+      docStatusLabel: 'कागदपत्र स्थिती',
+      docStatusPending: 'प्रलंबित',
+      docStatusInProgress: 'प्रगतीपथावर',
+      docStatusObtained: 'मिळालेले',
+      docStatusBlocked: 'अडथळा',
       officeDocsCount_one: 'या कार्यालयात {{count}} कागदपत्र',
       officeDocsCount_other: 'या कार्यालयात {{count}} कागदपत्रे',
       waitAndFees: '~{{days}} दिवस • ₹{{fees}}',
@@ -575,8 +712,16 @@ const resources = {
         'हे मागील प्रकरण थेट संपादनासाठी लॉक केलेले आहे. तुमचा सुधारित तपशील नवीन प्रकरण प्रत म्हणून जतन करायचा का?',
       saveNewCaseCopyBtn: 'नवीन प्रकरण प्रत म्हणून जतन करा',
       savingNewCaseCopyBtn: 'नवीन प्रत जतन करत आहे...',
-      openInReviewGate: 'पुनरावलोकन पायरीत सत्र उघडा',
+      openInReviewGate: 'प्रोफाइल तपासा आणि संपादित करा',
       selectSessionPrompt: 'तपशील पाहण्यासाठी डावीकडून जतन केलेले सत्र निवडा.',
+      draftCaseHeadline: 'मसुदा प्रकरण',
+      confirmedCaseHeadline: 'पुष्ट प्रकरण',
+      caseIdLabel: 'संदर्भ {{id}}',
+      profileSummaryTitle: 'नागरिक प्रोफाइल सारांश',
+      schemesEvaluatedTitle: 'योजना आणि पात्रता सारांश',
+      noEvaluationsYet: 'अद्याप मूल्यांकन झालेले नाही. तपासणी करण्यासाठी "प्रोफाइल तपासा आणि संपादित करा" वर क्लिक करा.',
+      riskWarningsTitle: 'अर्ज-पूर्व धोका इशारे',
+      noRiskWarnings: 'या प्रकरणासाठी कोणताही बँक किंवा कागदपत्र अडथळा आढळला नाही.',
       citizenHandoutTitle: 'नागरिक माहितीपत्रक',
       checklistProgressMsg: 'यादी प्रगती: {{completed}}/{{total}} कागदपत्रे ({{pct}}%).',
       matchedSchemesMsg:
@@ -592,6 +737,7 @@ const resources = {
       schemeMatchAccuracy: 'योजना जुळणी अचूकता',
       profilesCount: '({{passed}}/{{total}} प्रोफाइल)',
       accuracySubtext: '{{count}} नमुना प्रोफाइलवर सर्व 7 योजनांची तपासणी केली.',
+      accuracyChecksSubtext: '{{count}} नमुना प्रोफाइलवर {{matched}}/{{total}} योजना तपासण्या',
       checklistCompleteness: 'कागदपत्र यादी पूर्णता',
       checklistCompletenessSubtext:
         'प्रत्येक आवश्यक कागदपत्र तुमच्या कार्यालय भेट योजनेत समाविष्ट आहे.',
@@ -603,6 +749,13 @@ const resources = {
       statusCol: 'स्थिती',
       passedLabel: 'उत्तीर्ण',
       failedLabel: 'अयशस्वी',
+      verifiedLabel: 'पडताळलेले',
+      needsReviewLabel: 'तपासणी आवश्यक',
+      outcomeEligible: 'पात्र',
+      outcomeNearMiss: 'जवळपास अपात्र',
+      outcomeIncomplete: 'अपूर्ण',
+      outcomeConflict: 'तफावत',
+      outcomeRiskFlagged: 'धोका चिन्हांकित',
     },
   },
 };

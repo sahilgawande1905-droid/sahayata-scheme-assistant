@@ -17,19 +17,19 @@ Plain-language welfare scheme discovery, eligibility checking, and document chec
 
 People trying to check welfare eligibility usually run into three problems. Circulars are scattered across central and state portals, pure LLM chatbots guess past missing answers or invent rules, and eligible applicants still get turned away at verification because of an unlinked Aadhaar bank account, an inactive KYC status, or an expired income certificate.
 
-Sahayata Guide splits the job cleanly. An LLM handles plain-language intake and translation in English, Hindi, and Marathi, while a human confirmation step and deterministic Python logic decide eligibility, flag document risks, and plan the shortest office visit order.
+Sahayata Guide splits the job cleanly. An LLM handles plain-language intake and translation in English, Hindi, and Marathi across a guided 4-step wizard (`Step 1 of 4` to `Step 4 of 4`, with full `217`-key parity per locale), while a mandatory human confirmation step and deterministic Python logic decide eligibility, flag pre-submission bank and document risks, and plan the shortest office visit order.
 
 ---
 
 ## Features
 
-- Accepts natural descriptions in English, Hindi, or Marathi and extracts structured details without requiring anyone to know scheme names. When no Gemini key is configured or the API times out, a local rule-based fallback handles common phrasing using word-boundary rules (`\b`-bounded regexes) and surfaces `follow_up_questions` and `missing_fields` directly on the review screen.
-- Requires the citizen or operator to review and confirm extracted details (including all 33 supported Indian states and Union Territories) before running any eligibility check.
-- Evaluates seven central and state schemes into four explicit states (`ELIGIBLE`, `INELIGIBLE`, `INCOMPLETE`, `CONFLICT`) with dated rule citations, near-miss gaps, and flags for clauses that depend on local officer review. Flags missing details instead of guessing.
+- Accepts natural descriptions in English, Hindi, or Marathi (`No Aadhaar or personal ID numbers needed`) and extracts structured details without requiring anyone to know scheme names. When no Gemini key is configured or the API times out, a local rule-based fallback handles common phrasing using word-boundary rules (`\b`-bounded regexes), surfaces `follow_up_questions` and `missing_fields` directly on the review screen, and resets stale wizard results cleanly when re-extracting an updated story.
+- Requires the citizen or operator to review and confirm extracted details (including all 33 supported Indian states and Union Territories) before running any eligibility check, with a collapsible **Pre-Submission Bank & Document Check** panel exposing `aadhaar_bank_seeded`, `bank_account_status`, `name_dob_mismatch`, `expired_certificates`, and optional sample application records (`APP_REC_CLEAN`, `APP_REC_08`, `APP_REC_09`).
+- Evaluates seven central and state schemes into four explicit states (`ELIGIBLE`, `INELIGIBLE`, `INCOMPLETE`, `CONFLICT`) and renders an amber pre-submission risk banner, `Central`/`State` jurisdiction badges alongside dated rule snapshots (`effective_date`), `Local Officer Verification Required` callouts across all four verdict types, and plain-language near-miss gaps instead of guessing.
 - Scans for common payout and verification blockers: unlinked Aadhaar bank accounts, dormant bank accounts, expired certificates, and name or birth-date mismatches.
-- Builds a deduplicated document plan grouped by issuing office into prerequisite-ordered visit phases using `NetworkX`, estimates critical-path wait times, falls back to `INCOMPLETE` schemes (or disables the checklist with a plain-language note) when zero schemes qualify, and saves checkbox progress in SQLite (`WAL` mode) across page reloads.
-- Operator helper console for reviewing saved sessions, resolving conflicting profile details across tabs (clearing superseded fields cleanly to `null`), and copying locked sessions into a new editable case.
-- High-contrast `@media print` one-page checklists and handouts (hiding operator sidebars and action controls) and a built-in 12-persona benchmark view.
+- Builds a deduplicated document plan grouped by issuing office into sequential visit phases (`Visit 1`, `Visit 2`, ...) using `NetworkX`, surfaces `Requires first:` prerequisite chips from `dag_edges` and `Critical wait path` badges from `critical_path_doc_ids`, supports dynamic recalculation via **Already have some of these documents?** (`already_held_doc_ids`), and persists 4-state document tracking (`PENDING`, `IN_PROGRESS`, `OBTAINED`, `BLOCKED`) in SQLite (`WAL` mode) across page reloads.
+- Operator helper console featuring human-readable case labels, a conflict resolver (clearing superseded fields cleanly to `null` and copying locked cases on `409`), and a populated **Citizen Handout** showing profile summary, matched/incomplete/conflicting schemes, and risk warnings.
+- High-contrast `@media print` one-page checklists and citizen handouts (hiding outer headers, sidebars, interactive `<select>` controls, and admin buttons while keeping print-only status badges and the mandatory disclaimer visible) plus a built-in 12-persona Quality Scorecard (`84/84` scheme checks across `12` humanized sample profiles with `Verified` outcome badges).
 
 ---
 
@@ -38,24 +38,24 @@ Sahayata Guide splits the job cleanly. An LLM handles plain-language intake and 
 ```mermaid
 flowchart TB
     subgraph T1["Presentation Layer (React + TypeScript + Vite + Tailwind + i18next)"]
-        WIZ["Citizen Guided Wizard (Step1TellUs to Step4VisitPlan)"]
-        HLP["Helper Console (Saved Cases, Conflict Resolver, Case Copy)"]
-        QSC["Quality Scorecard (12-Persona Benchmark)"]
-        API_CLI["Typed API Client (localStorage Token and URL Guard)"]
+        WIZ["Citizen Guided Wizard (4-Step Flow)"]
+        HLP["Helper Console (Saved Cases, Conflict Resolver, Handout)"]
+        QSC["Quality Scorecard (12-Profile Benchmark)"]
+        API_CLI["Typed API Client (Session Token & Timeout Guard)"]
     end
 
     subgraph T2["Application Core (FastAPI + LangGraph + NetworkX)"]
-        ROUTES["FastAPI Router (/api/intake, /api/evaluate, /api/readiness, /api/sessions, /api/eval)"]
+        ROUTES["HTTP API Router"]
         AI["AI Language Layer (PII Redaction, Gemini 3.5 Flash-Lite or Regex Fallback, Output Filter)"]
-        GATE["Confirmation Gate (Explicit Boolean Check + Session Token Guard)"]
-        RULES["Deterministic Rule Engine (rule_evaluator.py)"]
-        RISK["Rejection Risk Scanner (risk_scanner.py)"]
-        DAG["Document Dependency Planner (dag_planner.py)"]
+        GATE["Confirmation Gate (Explicit Confirmation & Token Guard)"]
+        RULES["Deterministic Rule Engine"]
+        RISK["Rejection Risk Scanner"]
+        DAG["Document Dependency Planner"]
     end
 
     subgraph T3["Persistence and Tests (SQLite + pytest)"]
-        DB["SQLite data/gw2.db (6 tables)"]
-        TESTS["pytest Suite (88 tests)"]
+        DB["Local SQLite Store (6 tables)"]
+        TESTS["Automated Test Suite (92 tests)"]
     end
 
     WIZ --> API_CLI

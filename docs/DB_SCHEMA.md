@@ -71,8 +71,9 @@ CREATE TABLE IF NOT EXISTS citizen_sessions (
 ---
 
 ## 4. `readiness_tracker`
-Tracks per-session document acquisition status across selected schemes.
-- Calling `POST /api/readiness/dag` verifies `X-Session-Token` (`403` on mismatch) if `citizen_sessions.session_token` is already set, or inserts/updates `citizen_sessions` with `is_profile_confirmed = 0` and a newly minted `session_token` returned in the `X-Session-Token` response header. Existing `status` and `is_completed` values in `readiness_tracker` are preserved across checklist refreshes (`ON CONFLICT(session_id, doc_id) DO UPDATE SET selected_scheme_ids_json = ...`).
+Tracks per-session 4-state document acquisition status (`PENDING`, `IN_PROGRESS`, `OBTAINED`, `BLOCKED`) across selected schemes.
+- Calling `POST /api/readiness/dag` verifies `X-Session-Token` (`403` on mismatch) if `citizen_sessions.session_token` is already set, or inserts/updates `citizen_sessions` with `is_profile_confirmed = 0` and a newly minted `session_token` returned in the `X-Session-Token` response header. Existing `status` and `is_completed` values in `readiness_tracker` are preserved across checklist refreshes and `already_held_doc_ids` recalculations (`ON CONFLICT(session_id, doc_id) DO UPDATE SET selected_scheme_ids_json = ...`).
+- Calling `PATCH /api/readiness/{session_id}/{doc_id}` persists `status` (`PENDING`, `IN_PROGRESS`, `OBTAINED`, or `BLOCKED`) and sets `is_completed = 1` when `status == 'OBTAINED'` (`0` otherwise); `GET /api/readiness/{session_id}` restores all 4 statuses topologically.
 
 ```sql
 CREATE TABLE IF NOT EXISTS readiness_tracker (
@@ -92,7 +93,7 @@ CREATE TABLE IF NOT EXISTS readiness_tracker (
 ---
 
 ## 5. `synthetic_application_records`
-Stores the 3 separate synthetic pre-submission application risk records (`APP_REC_08`, `APP_REC_09`, `APP_REC_CLEAN`) modeling unseeded Aadhaar, dormant bank accounts, expired certificates, and demographic mismatches independently of citizen profiles.
+Stores the 3 separate synthetic pre-submission application risk records (`APP_REC_CLEAN`, `APP_REC_08`, `APP_REC_09`) modeling clean records, unseeded Aadhaar, dormant bank accounts, expired certificates, and demographic mismatches independently of citizen profiles, selectable via Step 2's optional mock validation dropdown.
 
 ```sql
 CREATE TABLE IF NOT EXISTS synthetic_application_records (

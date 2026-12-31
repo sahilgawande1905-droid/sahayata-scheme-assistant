@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SchemeEvaluation } from '../types/api';
+import type { RiskWarning, SchemeEvaluation } from '../types/api';
 import {
   formatFieldValue,
   formatGapSummary,
@@ -11,6 +11,7 @@ import {
 
 interface Step3SchemeMatchesProps {
   evaluations: SchemeEvaluation[];
+  riskWarnings: RiskWarning[];
   onBackToDetails: () => void;
   onOpenChecklist: (schemeIds: string[]) => void;
   loadingDag: boolean;
@@ -19,6 +20,7 @@ interface Step3SchemeMatchesProps {
 
 export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
   evaluations,
+  riskWarnings,
   onBackToDetails,
   onOpenChecklist,
   loadingDag,
@@ -38,6 +40,56 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
 
   const toggleWhy = (id: string) =>
     setExpandedWhy((prev) => ({ ...prev, [id]: !prev[id] }));
+
+  const getRuleSnapshotDate = (item: SchemeEvaluation): string | null =>
+    item.citations.find((c) => Boolean(c.effective_date))?.effective_date ?? null;
+
+  const renderJurisdictionAndDate = (item: SchemeEvaluation) => {
+    const effectiveDate = getRuleSnapshotDate(item);
+    return (
+      <div className="flex flex-wrap items-center gap-sm">
+        <span className="px-sm py-xs rounded-full bg-slate-surface text-on-slate-surface font-label text-label-sm">
+          {item.jurisdiction === 'state' ? t('stateScheme') : t('centralScheme')}
+        </span>
+        {effectiveDate && (
+          <span className="font-body text-label-sm text-on-surface-muted tabular-nums">
+            {t('ruleSnapshotDate', { date: effectiveDate })}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const renderDiscretionaryCallout = (item: SchemeEvaluation) => {
+    const discretionaryTexts =
+      item.discretionary_flags && item.discretionary_flags.length > 0
+        ? item.discretionary_flags
+        : item.citations.filter((c) => c.discretionary).map((c) => c.rule_text);
+
+    if (!item.discretionary && discretionaryTexts.length === 0) return null;
+
+    return (
+      <div className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border flex items-start gap-sm">
+        <span className="material-symbols-outlined text-title-md shrink-0 mt-0.5" aria-hidden="true">
+          verified_user
+        </span>
+        <div className="flex flex-col gap-0.5">
+          <span className="font-label text-label-md">{t('localOfficerReviewTitle')}</span>
+          {discretionaryTexts.length > 0 ? (
+            <ul className="font-body text-body-sm list-disc pl-md flex flex-col gap-0.5">
+              {discretionaryTexts.map((txt, idx) => (
+                <li key={`${item.scheme_id}-disc-${idx}`}>
+                  {formatPlainLanguageText(txt, i18n.language)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <span className="font-body text-body-sm">{t('discretionaryBadge')}</span>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const renderCitationsBlock = (item: SchemeEvaluation) => {
     const isOpen = Boolean(expandedWhy[item.scheme_id]);
@@ -169,13 +221,31 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
         </div>
       </section>
 
+      {riskWarnings.length > 0 && (
+        <section
+          role="alert"
+          className="bg-amber-surface text-on-amber-surface border border-amber-border rounded-lg p-lg flex flex-col gap-sm"
+        >
+          <div className="flex items-center gap-sm">
+            <span className="material-symbols-outlined text-title-lg shrink-0" aria-hidden="true">
+              warning
+            </span>
+            <h2 className="font-title text-title-lg">{t('preSubRisksTitle')}</h2>
+          </div>
+          <ul className="list-disc pl-lg flex flex-col gap-xs font-body text-body-md">
+            {riskWarnings.map((rw) => (
+              <li key={rw.risk_code}>{formatPlainLanguageText(rw.message, i18n.language)}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* May Qualify */}
       {eligible.length > 0 && (
         <section className="flex flex-col gap-md">
           <h2 className="font-headline text-headline-md text-on-surface">{t('mayQualify')}</h2>
           <div className="grid grid-cols-1 gap-md">
             {eligible.map((item) => {
-              const isOpen = Boolean(expandedWhy[item.scheme_id]);
               return (
                 <article
                   key={item.scheme_id}
@@ -187,27 +257,17 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                         <h3 className="font-title text-title-lg text-on-surface">
                           {item.scheme_name}
                         </h3>
-                        <span className="px-sm py-xs rounded-full bg-slate-surface text-on-slate-surface font-label text-label-sm">
-                          {item.jurisdiction === 'state'
-                            ? t('stateScheme')
-                            : t('centralScheme')}
-                        </span>
+                        {renderJurisdictionAndDate(item)}
                       </div>
                       <p className="font-body text-body-md text-on-surface-subtle">
                         {formatPlainLanguageText(item.plain_language_summary, i18n.language)}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-sm">
-                      {item.discretionary && (
-                        <span className="px-md py-xs rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm">
-                          {t('discretionaryBadge')}
-                        </span>
-                      )}
-                      <span className="px-md py-xs rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm">
-                        {t('mayQualify')}
-                      </span>
-                    </div>
+                    <span className="px-md py-xs rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm">
+                      {t('mayQualify')}
+                    </span>
                   </div>
+                  {renderDiscretionaryCallout(item)}
                   {renderCitationsBlock(item)}
                 </article>
               );
@@ -264,11 +324,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
               >
                 <div className="flex flex-col gap-md">
                   <div className="flex flex-wrap items-center justify-between gap-sm">
-                    <span className="px-sm py-xs rounded-full bg-slate-surface text-on-slate-surface font-label text-label-sm">
-                      {item.jurisdiction === 'state'
-                        ? t('stateScheme')
-                        : t('centralScheme')}
-                    </span>
+                    {renderJurisdictionAndDate(item)}
                     <span className="px-md py-xs rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm">
                       {t('needMoreInfo')}
                     </span>
@@ -277,6 +333,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                   <div className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border font-body text-body-md">
                     {t('missingDetailsLine', { fields: readableMissing })}
                   </div>
+                  {renderDiscretionaryCallout(item)}
                   {renderCitationsBlock(item)}
                 </div>
                 <footer className="pt-sm border-t border-outline-subtle flex justify-end">
@@ -299,11 +356,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
             >
               <div className="flex flex-col gap-md">
                 <div className="flex flex-wrap items-center justify-between gap-sm">
-                  <span className="px-sm py-xs rounded-full bg-slate-surface text-on-slate-surface font-label text-label-sm">
-                    {item.jurisdiction === 'state'
-                      ? t('stateScheme')
-                      : t('centralScheme')}
-                  </span>
+                  {renderJurisdictionAndDate(item)}
                   <span className="px-md py-xs rounded-full bg-coral-surface text-on-coral-surface border border-coral-border font-label text-label-sm">
                     {t('detailsDontMatch')}
                   </span>
@@ -342,6 +395,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                 <p className="font-body text-body-sm text-on-surface-subtle">
                   {t('conflictGuidance')}
                 </p>
+                {renderDiscretionaryCallout(item)}
                 {renderCitationsBlock(item)}
               </div>
               <footer className="pt-sm border-t border-outline-subtle flex justify-end">
@@ -372,11 +426,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
               >
                 <div className="flex flex-col gap-xs">
                   <div className="flex flex-wrap items-center justify-between gap-sm">
-                    <span className="px-sm py-xs rounded-full bg-slate-surface text-on-slate-surface font-label text-label-sm">
-                      {item.jurisdiction === 'state'
-                        ? t('stateScheme')
-                        : t('centralScheme')}
-                    </span>
+                    {renderJurisdictionAndDate(item)}
                     <span className="px-md py-xs rounded-full bg-slate-surface text-on-slate-surface border border-slate-border font-label text-label-sm">
                       {t('notEligibleYet')}
                     </span>
@@ -394,6 +444,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                     <div>{formatPlainLanguageText(item.plain_language_summary, i18n.language)}</div>
                   )}
                 </div>
+                {renderDiscretionaryCallout(item)}
                 {renderCitationsBlock(item)}
               </article>
             ))}

@@ -123,12 +123,22 @@ Runs the **deterministic 4-state rule engine** and pre-submission risk scanner a
     "annual_income_inr": 45000,
     "bpl_card_holder": true,
     "occupation": "unemployed",
-    "aadhaar_bank_seeded": false
+    "aadhaar_bank_seeded": false,
+    "bank_account_status": "active",
+    "name_dob_mismatch": false,
+    "expired_certificates": ["DOC_INCOME_CERT"],
+    "application_record_id": null
   },
   "scheme_ids": null,
   "language": "en"
 }
 ```
+- Optional pre-submission risk inputs on `confirmed_profile` (all default to `null` when untouched so they never bias evaluation):
+  - `aadhaar_bank_seeded` (`boolean | null`)
+  - `bank_account_status` (`"active" | "dormant"` or `null`)
+  - `name_dob_mismatch` (`boolean | null`)
+  - `expired_certificates` (`list[IdentifierStr] | null`, e.g. `["DOC_INCOME_CERT", "DOC_CASTE_CERT", "DOC_DOMICILE"]`)
+  - `application_record_id` (`"APP_REC_CLEAN" | "APP_REC_08" | "APP_REC_09" | null`)
 
 ### Evaluation Response (`200 OK`, includes `X-Session-Token` header)
 ```json
@@ -177,16 +187,16 @@ Runs the **deterministic 4-state rule engine** and pre-submission risk scanner a
 
 ## 3. `POST /api/readiness/dag`
 Computes a deduplicated, prerequisite-ordered multi-phase document readiness plan and **critical-path wait time** using `NetworkX`.
-- **Request:** `{"session_id": "...", "scheme_ids": ["IGNWPS", ...], "already_held_doc_ids": []}`.
+- **Request:** `{"session_id": "...", "scheme_ids": ["IGNWPS", ...], "already_held_doc_ids": ["DOC_AADHAAR"]}` (`already_held_doc_ids` triggers dynamic recalculation of `office_groups`, `critical_path_days`, and `critical_path_doc_ids` while keeping held nodes visible in `dag_nodes` with `held: true`).
 - **Validation & Persistence:** Rejects empty or unknown `scheme_ids` with `422 Unprocessable Entity`. Enforces `X-Session-Token` (`403 Forbidden` on mismatch if the session already has a stored `session_token`), or inserts/updates `citizen_sessions` (`is_profile_confirmed = 0`) with a newly minted `session_token` returned in the `X-Session-Token` response header. Preserves existing `status` and `is_completed` flags in `readiness_tracker`.
 - **Response (`200 OK`, `ReadinessDagResponse`, includes `X-Session-Token` header):**
   - `session_id` (`string`)
   - `total_unique_docs` (`int`)
   - `critical_path_days` (`int`)
-  - `critical_path_doc_ids` (`list[string]`)
-  - `office_groups`: `[{issuing_office, docs: [{doc_id, name, avg_wait_days, fees_inr, prerequisites, status, required_by_schemes}]}]` (ordered into sequential office visit phases so prerequisites strictly precede dependents across and within offices)
+  - `critical_path_doc_ids` (`list[string]`, highlighted in the UI as critical wait-path steps)
+  - `office_groups`: `[{issuing_office, docs: [{doc_id, name, avg_wait_days, fees_inr, prerequisites, status, required_by_schemes}]}]` (ordered into sequential office visit phases so prerequisites strictly precede dependents across and within offices; rendered sequentially as `Visit 1`, `Visit 2`, ...)
   - `dag_nodes`: `[{doc_id, name, avg_wait_days, held}]`
-  - `dag_edges`: `[{"from": "<prereq_doc_id>", "to": "<doc_id>"}]`
+  - `dag_edges`: `[{"from": "<prereq_doc_id>", "to": "<doc_id>"}]` (resolved to human-readable `Requires first:` prerequisite chips)
   - `disclaimer` (`string`)
 
 ---
@@ -194,8 +204,8 @@ Computes a deduplicated, prerequisite-ordered multi-phase document readiness pla
 ## 4. Session & Checklist Persistence Endpoints
 - `GET /api/sessions?limit=25` (`limit` `1..100`): Lists recent sessions (`{sessions: [{session_id, mode, language, is_profile_confirmed, created_at, updated_at}], disclaimer}`).
 - `GET /api/sessions/{session_id}`: Returns `{session_id, mode, language, raw_input_text, extracted_profile, confirmed_profile, is_profile_confirmed, evaluation_results, created_at, updated_at, disclaimer}` (`404` if missing).
-- `GET /api/readiness/{session_id}`: Returns `{session_id, total_docs, completed_docs, completion_pct, documents: [{doc_id, name, issuing_office, avg_wait_days, status, is_completed, selected_scheme_ids, updated_at}], risk_warnings, disclaimer}` with `documents` ordered topologically (`sort_tracked_docs_topologically`) so prerequisites precede dependents (`404` if session or checklist missing).
-- `PATCH /api/readiness/{session_id}/{doc_id}`: Request `{"is_completed": true, "status": "OBTAINED"}` (optional `status`: `"PENDING" | "IN_PROGRESS" | "OBTAINED" | "BLOCKED"`). Requires `X-Session-Token` (`403` on mismatch when the session has a stored token). Returns `{session_id, doc_id, status, is_completed, updated_at, disclaimer}` (`404` if missing or invalid `doc_id`).
+- `GET /api/readiness/{session_id}`: Returns `{session_id, total_docs, completed_docs, completion_pct, documents: [{doc_id, name, issuing_office, avg_wait_days, status, is_completed, selected_scheme_ids, updated_at}], risk_warnings, disclaimer}` with `documents` ordered topologically (`sort_tracked_docs_topologically`) so prerequisites precede dependents, restoring all 4 statuses (`PENDING`, `IN_PROGRESS`, `OBTAINED`, `BLOCKED`) across page reloads (`404` if session or checklist missing).
+- `PATCH /api/readiness/{session_id}/{doc_id}`: Request `{"is_completed": false, "status": "IN_PROGRESS"}` (or `"PENDING" | "IN_PROGRESS" | "OBTAINED" | "BLOCKED"`, setting `is_completed: true` when `"OBTAINED"`). Requires `X-Session-Token` (`403` on mismatch when the session has a stored token). Returns `{session_id, doc_id, status, is_completed, updated_at, disclaimer}` (`404` if missing or invalid `doc_id`).
 
 ---
 

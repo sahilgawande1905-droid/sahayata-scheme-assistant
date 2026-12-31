@@ -1,6 +1,6 @@
 # Sahayata Guide — Security & AI-Safety Audit Report
 
-**Audit Date:** 2026-12-30  
+**Audit Date:** 2026-12-31  
 **Overall Status:** **Verified & Hardened** *(Local Synthetic Prototype)*  
 **Standards Referenced:** OWASP Top 10:2025 (`A01`–`A10`), OWASP Top 10 for LLM Applications 2026 (`LLM01`–`LLM10`), Neuro-Symbolic Guardrails ([docs/ENGINEERING_GUARDRAILS.md](./ENGINEERING_GUARDRAILS.md))
 
@@ -8,7 +8,7 @@
 
 ## 1. Executive Summary
 
-All critical security, input-validation, session-integrity, and AI-safety controls have been implemented and verified by `23` dedicated adversarial tests in `backend/tests/test_security_audit.py` and compliance/token regression tests in `backend/tests/test_compliance_audit.py` (`33` tests; `92/92` total passing `pytest` suite across `17` persona, `19` edge, `33` compliance, and `23` security tests) and `npm audit --omit=dev` (`0` vulnerabilities):
+All critical security, input-validation, session-integrity, and AI-safety controls have been implemented and verified by `23` dedicated adversarial tests in `backend/tests/test_security_audit.py` and compliance/token regression tests in `backend/tests/test_compliance_audit.py` (`33` tests; `92/92` total passing `pytest` suite across `17` persona, `19` edge, `33` compliance, and `23` security tests), `0` approval-promise violations across `backend/app/` and `frontend/src/`, `0` tracked `.env` or `*.db*` files, and `npm audit --omit=dev` (`0` vulnerabilities):
 
 - **Input & Schema Hardening:** `ConfigDict(extra="forbid")` on all top-level request models and `CitizenProfileStrict`, `StrictBool` on `EvaluateRequest.confirmed`, bounded `raw_text` (`1..4000`), `scheme_ids` (`<=25`), `already_held_doc_ids` (`<=50`), regex-validated `session_id`/`doc_id` (`^[A-Za-z0-9_-]{2,64}$`), and a 20-second `AbortController` timeout on frontend `requestJson` (`client.ts`).
 - **Session Ownership & State Integrity:** Constant-time `secrets.compare_digest` checks on `X-Session-Token` guard confirmed profiles against unauthorized overwrites (`403` on `/api/intake/extract`, `409` on `/api/evaluate`), prevent echoing `X-Session-Token` or overwriting stored drafts on unauthenticated `/api/intake/extract` requests, and enforce `X-Session-Token` (`403` on mismatch) on `POST /api/readiness/dag` and `PATCH /api/readiness/{session_id}/{doc_id}` (minting and returning a token when `POST /api/readiness/dag` creates a new session). `POST /api/readiness/dag` preserves existing `is_completed` progress across refreshes, `client.ts` forwards `X-Session-Token` on readiness calls, and `HelperConsole.tsx` handles cross-tab tokens via `localStorage` with a `409` `"Save as New Case Copy"` fallback.
@@ -19,7 +19,7 @@ All critical security, input-validation, session-integrity, and AI-safety contro
 
 ## 2. Hardening Verification Matrix
 
-| Control Area | OWASP / Safety Ref | Implementation (`file:line` / Module) | Verification Status |
+| Control Area | OWASP / Safety Ref | Implementation Module | Verification Status |
 | :--- | :--- | :--- | :---: |
 | **Mass Assignment & Schema Strictness** | `A05:2025`, `A06:2025` | `ConfigDict(extra="forbid")` on all 4 request models + `CitizenProfileStrict` (`contracts.py`) | **VERIFIED** (`test_extra_keys_forbidden_*`) |
 | **Confirmation Gate Type Safety** | `A06:2025` | `confirmed: StrictBool` (`contracts.py`), `confirmed is True` (`routes.py`) | **VERIFIED** (`test_confirmation_gate_rejects_type_confusion`) |
@@ -37,7 +37,7 @@ All critical security, input-validation, session-integrity, and AI-safety contro
 
 ## 3. Architecture & Separation-of-Concerns Summary
 
-- **Presentation (`frontend/src/`):** All HTTP calls go through `frontend/src/api/client.ts`; zero hardcoded scheme rules or `DOC_` identifiers exist in UI components; `frontend/src/utils/labels.ts` maps every schema field, value, and near-miss gap into plain `en`/`hi`/`mr` labels.
+- **Presentation (`frontend/src/`):** All HTTP calls go through `frontend/src/api/client.ts`; zero hardcoded scheme rules or raw `DOC_` identifiers leak in citizen-facing display copy (`Step2ConfirmDetails.tsx` maps `DOC_INCOME_CERT`, `DOC_CASTE_CERT`, and `DOC_DOMICILE` checkboxes behind localized document names); `frontend/src/utils/labels.ts` maps every schema field, value, currency gap, and near-miss gap into plain `en`/`hi`/`mr` labels across `217` keys per locale.
 - **Neuro-Symbolic Boundary (`backend/app/services/`):** `ai_intake.py` never accesses SQLite and cannot assign eligibility verdicts; `rule_evaluator.py`, `dag_planner.py`, and `risk_scanner.py` are purely deterministic and data-driven from SQLite (`data/gw2.db`).
 - **Minor Structural Notes:** `frontend/src/App.tsx`, `Step2ConfirmDetails.tsx`, and `Step3SchemeMatches.tsx` handle multi-step state cleanly within single components; `backend/app/api/routes.py` executes parameterized SQL inline rather than through a separate repository module.
 

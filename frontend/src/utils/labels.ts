@@ -195,6 +195,9 @@ export function formatPlainLanguageText(text: string, lang?: string): string {
       `${getFieldLabel(field, lang)}: ${formatFieldValue(rawVal, lang)}`
   );
 
+  // Replace numeric range literals like [40, 79] -> 40–79
+  out = out.replace(/\[(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\]/g, '$1–$2');
+
   // Replace Python list literals like ['SC', 'ST', 'OBC', 'EWS']
   out = out.replace(/\[([^\[\]]+)\]/g, (_m, inner: string) => {
     const parts = inner
@@ -238,9 +241,18 @@ export function formatPlainLanguageText(text: string, lang?: string): string {
 
 /** Replace any raw backend field key or Python literal inside backend gap text with plain language. */
 export function formatGapSummary(gapSummary: string, field: string, lang?: string): string {
-  const formatted = formatPlainLanguageText(gapSummary, lang);
+  let formatted = formatPlainLanguageText(gapSummary, lang);
   if (field && formatted.includes(field)) {
-    return formatted.split(field).join(getFieldLabel(field, lang));
+    formatted = formatted.split(field).join(getFieldLabel(field, lang));
+  }
+  if (field === 'annual_income_inr') {
+    formatted = formatted.replace(/\b(\d+)\b/g, (numStr) => {
+      const n = Number.parseInt(numStr, 10);
+      return Number.isFinite(n) ? `₹${n.toLocaleString('en-IN')}` : numStr;
+    });
+  }
+  if (field === 'attendance_pct') {
+    formatted = formatted.replace(/\b(\d+(?:\.\d+)?)\b(?!%)/g, '$1%');
   }
   return formatted;
 }
