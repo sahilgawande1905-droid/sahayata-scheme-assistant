@@ -29,6 +29,7 @@ from app.services.ai_intake import (
 @pytest.fixture()
 def isolated_db(tmp_path):
     db_file = tmp_path / "security_audit.db"
+    orig_env = os.environ.get("GW2_DB_PATH")
     os.environ["GW2_DB_PATH"] = str(db_file)
 
     import app.core.config as cfg
@@ -45,6 +46,10 @@ def isolated_db(tmp_path):
     conn.close()
     cfg.DB_PATH = orig_cfg_path
     db_mod.DB_PATH = orig_db_path
+    if orig_env is None:
+        os.environ.pop("GW2_DB_PATH", None)
+    else:
+        os.environ["GW2_DB_PATH"] = orig_env
 
 
 @pytest.fixture()

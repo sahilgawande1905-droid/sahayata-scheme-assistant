@@ -94,6 +94,8 @@ export const App: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const hydratedRef = useRef(false);
+  const transitionSeqRef = useRef(0);
+  const docPatchSeqRef = useRef<Record<string, number>>({});
 
   const clearPersistedSession = () => {
     localStorage.removeItem(STORAGE_KEYS.SESSION_ID);
@@ -149,6 +151,15 @@ export const App: React.FC = () => {
         setRawText(detail.raw_input_text ?? '');
         setProfile(detail.confirmed_profile ?? detail.extracted_profile ?? {});
         setEvaluations(detail.evaluation_results ?? []);
+        setRiskWarnings(detail.risk_warnings ?? []);
+        setFollowUpQuestions(detail.intake_meta?.follow_up_questions ?? []);
+        setMissingFields(detail.intake_meta?.missing_fields ?? []);
+        setContradictions(detail.intake_meta?.contradictions ?? []);
+        if (detail.intake_meta?.ai_mode === 'gemini' || detail.intake_meta?.ai_mode === 'fallback') {
+          setAiMode(detail.intake_meta.ai_mode);
+        }
+        const restoredHeldIds = detail.already_held_doc_ids ?? [];
+        setHeldDocIds(restoredHeldIds);
         setDisclaimer(detail.disclaimer);
 
         if (!isLanguageCode(savedLang) && isLanguageCode(detail.language)) {
@@ -195,32 +206,44 @@ export const App: React.FC = () => {
               const dagRes = await buildReadinessDag({
                 session_id: detail.session_id,
                 scheme_ids: schemeIds,
+                already_held_doc_ids: restoredHeldIds,
               });
               if (cancelled) return;
               setChecklistSchemeIds(schemeIds);
-              setHeldDocIds([]);
+              setHeldDocIds(restoredHeldIds);
               setDag(dagRes);
               setCompletedMap(map);
               setDocStatusMap(statusMap);
-              setRiskWarnings(persisted.risk_warnings ?? []);
+              setRiskWarnings(detail.risk_warnings ?? persisted.risk_warnings ?? []);
               setStep(4);
             } else {
               setStep(evals.length > 0 ? 3 : hasProfile ? 2 : 1);
             }
-          } catch {
+          } catch (step4Err) {
             if (!cancelled) {
+              if (!(step4Err instanceof ApiError && step4Err.status === 404)) {
+                setError(
+                  step4Err instanceof Error
+                    ? step4Err.message
+                    : t('restoreSessionError')
+                );
+              }
               setStep(evals.length > 0 ? 3 : hasProfile ? 2 : 1);
             }
           }
         } else if (resolvedStep === 3) {
-          if (evals.length > 0) {
+          if (evals.length > 0 && !detail.risk_warnings) {
             try {
               const persisted = await getReadinessSession(detail.session_id);
               if (!cancelled) {
                 setRiskWarnings(persisted.risk_warnings ?? []);
               }
-            } catch {
-              // no readiness checklist yet
+            } catch (step3Err) {
+              if (!cancelled && !(step3Err instanceof ApiError && step3Err.status === 404)) {
+                setError(
+                  step3Err instanceof Error ? step3Err.message : t('restoreSessionError')
+                );
+              }
             }
           }
           setStep(evals.length > 0 ? 3 : hasProfile ? 2 : 1);
@@ -236,9 +259,8 @@ export const App: React.FC = () => {
             setSessionId(null);
             setStep(1);
           } else {
-            clearPersistedSession();
-            setSessionId(null);
-            setStep(1);
+            setSessionId(targetSessionId);
+            setError(err instanceof Error && err.message ? err.message : t('restoreSessionError'));
           }
         }
       } finally {
@@ -271,16 +293,53 @@ export const App: React.FC = () => {
     localStorage.setItem(STORAGE_KEYS.LANG, language);
   }, [sessionId, step, activeTab, language]);
 
+  const goToStep = (nextStep: WizardStep) => {
+    transitionSeqRef.current += 1;
+    setLoading(false);
+    setError(null);
+    setStep(nextStep);
+  };
+
   const handleLanguageChange = (lang: LanguageCode) => {
     setLanguage(lang);
     void i18n.changeLanguage(lang);
+    if (
+      sessionId &&
+      evaluations.length > 0 &&
+      (step === 3 || step === 4) &&
+      activeTab === 'wizard'
+    ) {
+      const seq = ++transitionSeqRef.current;
+      void (async () => {
+        try {
+          const res = await evaluateSchemes({
+            session_id: sessionId,
+            confirmed: true,
+            confirmed_profile: profile,
+            language: lang,
+            mode: 'citizen',
+          });
+          if (transitionSeqRef.current !== seq) return;
+          setEvaluations(res.evaluations);
+          setRiskWarnings(res.risk_warnings);
+          setDisclaimer(res.disclaimer);
+        } catch (err) {
+          if (transitionSeqRef.current !== seq) return;
+          if (!(err instanceof ApiError && (err.status === 403 || err.status === 409))) {
+            setError(err instanceof Error ? err.message : 'Failed to translate evaluation');
+          }
+        }
+      })();
+    }
   };
 
   const handleStartNewCheck = () => {
+    transitionSeqRef.current += 1;
     clearPersistedSession();
     localStorage.setItem(STORAGE_KEYS.TAB, 'wizard');
     setActiveTab('wizard');
     setStep(1);
+    setLoading(false);
     setSessionId(null);
     setRawText('');
     setProfile({});
@@ -300,6 +359,7 @@ export const App: React.FC = () => {
   };
 
   const handleExtract = async () => {
+    const seq = ++transitionSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -310,6 +370,7 @@ export const App: React.FC = () => {
         mode: activeTab === 'helper' ? 'csc_operator' : 'citizen',
         existing_profile: profile,
       });
+      if (transitionSeqRef.current !== seq) return;
       setSessionId(res.session_id);
       setProfile(res.extracted_profile);
       setContradictions(res.contradictions);
@@ -326,9 +387,12 @@ export const App: React.FC = () => {
       setDisclaimer(res.disclaimer);
       setStep(2);
     } catch (err) {
+      if (transitionSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : 'Failed to extract details');
     } finally {
-      setLoading(false);
+      if (transitionSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   };
 
@@ -339,6 +403,7 @@ export const App: React.FC = () => {
 
   const handleConfirmEvaluate = async () => {
     const sid = sessionId || `sess_${Date.now()}`;
+    const seq = ++transitionSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -349,20 +414,25 @@ export const App: React.FC = () => {
         language,
         mode: activeTab === 'helper' ? 'csc_operator' : 'citizen',
       });
+      if (transitionSeqRef.current !== seq) return;
       setSessionId(res.session_id);
       setEvaluations(res.evaluations);
       setRiskWarnings(res.risk_warnings);
       setDisclaimer(res.disclaimer);
       setStep(3);
     } catch (err) {
+      if (transitionSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : 'Evaluation failed');
     } finally {
-      setLoading(false);
+      if (transitionSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   };
 
   const handleOpenChecklist = async (schemeIds: string[]) => {
     if (!sessionId) return;
+    const seq = ++transitionSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -371,12 +441,14 @@ export const App: React.FC = () => {
         scheme_ids: schemeIds,
         already_held_doc_ids: heldDocIds,
       });
+      if (transitionSeqRef.current !== seq) return;
       setChecklistSchemeIds(schemeIds);
       setDag(res);
       setDisclaimer(res.disclaimer);
 
       try {
         const persisted = await getReadinessSession(sessionId);
+        if (transitionSeqRef.current !== seq) return;
         const map: Record<string, boolean> = {};
         const statusMap: Record<string, DocStatus> = {};
         persisted.documents.forEach((d) => {
@@ -385,19 +457,30 @@ export const App: React.FC = () => {
         });
         setCompletedMap(map);
         setDocStatusMap(statusMap);
-      } catch {
-        // fresh checklist
+      } catch (readErr) {
+        if (
+          transitionSeqRef.current === seq &&
+          !(readErr instanceof ApiError && readErr.status === 404)
+        ) {
+          setError(
+            readErr instanceof Error ? readErr.message : 'Failed to load checklist progress'
+          );
+        }
       }
       setStep(4);
     } catch (err) {
+      if (transitionSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : 'Failed to build document checklist');
     } finally {
-      setLoading(false);
+      if (transitionSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   };
 
   const handleToggleHeldDoc = async (docId: string) => {
     if (!sessionId || checklistSchemeIds.length === 0) return;
+    const seq = ++transitionSeqRef.current;
     const nextHeld = heldDocIds.includes(docId)
       ? heldDocIds.filter((id) => id !== docId)
       : [...heldDocIds, docId];
@@ -409,18 +492,25 @@ export const App: React.FC = () => {
         scheme_ids: checklistSchemeIds,
         already_held_doc_ids: nextHeld,
       });
+      if (transitionSeqRef.current !== seq) return;
       setHeldDocIds(nextHeld);
       setDag(res);
       setDisclaimer(res.disclaimer);
     } catch (err) {
+      if (transitionSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : 'Failed to update held documents');
     } finally {
-      setLoading(false);
+      if (transitionSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   };
 
   const handleUpdateDocStatus = async (docId: string, nextStatus: DocStatus) => {
     if (!sessionId) return;
+    const docSeq = (docPatchSeqRef.current[docId] ?? 0) + 1;
+    docPatchSeqRef.current[docId] = docSeq;
+
     const prevStatus = docStatusMap[docId] ?? (completedMap[docId] ? 'OBTAINED' : 'PENDING');
     const prevCompleted = completedMap[docId] ?? prevStatus === 'OBTAINED';
     const nextCompleted = nextStatus === 'OBTAINED';
@@ -430,9 +520,11 @@ export const App: React.FC = () => {
     try {
       await updateReadinessDoc(sessionId, docId, nextCompleted, nextStatus);
     } catch (err) {
-      setDocStatusMap((prev) => ({ ...prev, [docId]: prevStatus }));
-      setCompletedMap((prev) => ({ ...prev, [docId]: prevCompleted }));
-      setError(err instanceof Error ? err.message : 'Failed to update document status');
+      if (docPatchSeqRef.current[docId] === docSeq) {
+        setDocStatusMap((prev) => ({ ...prev, [docId]: prevStatus }));
+        setCompletedMap((prev) => ({ ...prev, [docId]: prevCompleted }));
+        setError(err instanceof Error ? err.message : 'Failed to update document status');
+      }
     }
   };
 
@@ -441,19 +533,21 @@ export const App: React.FC = () => {
   };
 
   const handleResumeInWizard = (detail: SessionDetailResponse) => {
+    transitionSeqRef.current += 1;
+    setLoading(false);
     setSessionId(detail.session_id);
     setRawText(detail.raw_input_text ?? '');
     setProfile(detail.confirmed_profile ?? detail.extracted_profile ?? {});
     setEvaluations(detail.evaluation_results ?? []);
-    setContradictions([]);
-    setFollowUpQuestions([]);
-    setMissingFields([]);
+    setContradictions(detail.intake_meta?.contradictions ?? []);
+    setFollowUpQuestions(detail.intake_meta?.follow_up_questions ?? []);
+    setMissingFields(detail.intake_meta?.missing_fields ?? []);
     setDag(null);
     setChecklistSchemeIds([]);
-    setHeldDocIds([]);
+    setHeldDocIds(detail.already_held_doc_ids ?? []);
     setCompletedMap({});
     setDocStatusMap({});
-    setRiskWarnings([]);
+    setRiskWarnings(detail.risk_warnings ?? []);
     setError(null);
     setActiveTab('wizard');
     setStep(2);
@@ -494,7 +588,7 @@ export const App: React.FC = () => {
               followUpQuestions={followUpQuestions}
               missingFields={missingFields}
               aiMode={aiMode}
-              onBack={() => setStep(1)}
+              onBack={() => goToStep(1)}
               onConfirm={() => void handleConfirmEvaluate()}
               loading={loading}
               error={error}
@@ -505,7 +599,7 @@ export const App: React.FC = () => {
             <Step3SchemeMatches
               evaluations={evaluations}
               riskWarnings={riskWarnings}
-              onBackToDetails={() => setStep(2)}
+              onBackToDetails={() => goToStep(2)}
               onOpenChecklist={(ids) => void handleOpenChecklist(ids)}
               loadingDag={loading}
               error={error}
@@ -523,7 +617,7 @@ export const App: React.FC = () => {
               onToggleHeldDoc={(docId) => void handleToggleHeldDoc(docId)}
               onToggleDoc={(docId, val) => void handleToggleDoc(docId, val)}
               onChangeDocStatus={(docId, status) => void handleUpdateDocStatus(docId, status)}
-              onBack={() => setStep(3)}
+              onBack={() => goToStep(3)}
               error={error}
             />
           )}

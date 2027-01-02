@@ -86,7 +86,7 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
         <div className="p-lg rounded-lg bg-primary text-on-primary print:bg-white print:text-black print:border print:border-black flex flex-wrap items-center justify-between gap-md">
           <span className="font-title text-title-lg tabular-nums">
             {t('visitPlanSummary', {
-              count: dag.total_unique_docs,
+              count: dag.remaining_docs ?? dag.total_unique_docs,
               days: dag.critical_path_days,
               shared: sharedCertCount,
             })}

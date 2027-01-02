@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ApiError,
@@ -23,71 +23,12 @@ interface HelperConsoleProps {
   onResumeInWizard: (detail: SessionDetailResponse) => void;
 }
 
-type HelperSessionDetail = SessionDetailResponse & {
-  risk_warnings?: RiskWarning[];
+const STATUS_PRIORITY: Record<SchemeEvaluation['status'], number> = {
+  ELIGIBLE: 0,
+  CONFLICT: 1,
+  INCOMPLETE: 2,
+  INELIGIBLE: 3,
 };
-
-function getProfileRiskIndicators(
-  profile: Partial<CitizenProfile> | null | undefined
-): RiskWarning[] {
-  if (!profile) return [];
-  const risks: RiskWarning[] = [];
-
-  const effAadhaarSeeded =
-    profile.aadhaar_bank_seeded ??
-    (profile.application_record_id === 'APP_REC_08' ? false : null);
-  if (effAadhaarSeeded === false) {
-    risks.push({
-      risk_code: 'AADHAAR_UNSEEDED',
-      severity: 'HIGH',
-      message:
-        'Aadhaar-Bank NPCI seeding is inactive; DBT payouts will fail until seeded at bank/CSC.',
-    });
-  }
-
-  const effBankStatus =
-    profile.bank_account_status ||
-    (profile.application_record_id === 'APP_REC_08' ? 'dormant' : '');
-  const bankStatus = String(effBankStatus).toLowerCase();
-  if (bankStatus === 'dormant' || bankStatus === 'blocked' || bankStatus === 'frozen') {
-    risks.push({
-      risk_code: 'BANK_ACCOUNT_INACTIVE',
-      severity: 'HIGH',
-      message: `Bank account status is '${bankStatus}'; complete KYC reactivation before submission.`,
-    });
-  }
-
-  const hasExplicitExpiredCerts = Boolean(
-    profile.expired_certificates && profile.expired_certificates.length > 0
-  );
-  const effExpiredCerts =
-    hasExplicitExpiredCerts ||
-    (!hasExplicitExpiredCerts && profile.application_record_id === 'APP_REC_09');
-  const effIncomeCertDays =
-    profile.income_cert_days_old ??
-    (profile.application_record_id === 'APP_REC_09' ? 420 : null);
-  if (effExpiredCerts || (typeof effIncomeCertDays === 'number' && effIncomeCertDays > 365)) {
-    risks.push({
-      risk_code: 'EXPIRED_CERTIFICATE',
-      severity: 'MEDIUM',
-      message:
-        'One or more validity-limited certificates (e.g., Income Certificate > 365 days) are expired and must be renewed.',
-    });
-  }
-
-  const effNameDobMismatch =
-    profile.name_dob_mismatch ??
-    (profile.application_record_id === 'APP_REC_09' ? true : null);
-  if (effNameDobMismatch === true) {
-    risks.push({
-      risk_code: 'DEMOGRAPHIC_MISMATCH',
-      severity: 'HIGH',
-      message:
-        'Name or Date of Birth mismatch detected between Aadhaar and bank/supporting certificates.',
-    });
-  }
-  return risks;
-}
 
 export const HelperConsole: React.FC<HelperConsoleProps> = ({
   language,
@@ -95,9 +36,8 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [sessionDetailsMap, setSessionDetailsMap] = useState<Record<string, HelperSessionDetail>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<HelperSessionDetail | null>(null);
+  const [detail, setDetail] = useState<SessionDetailResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessSessionResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,60 +45,71 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
     useState<Partial<CitizenProfile> | null>(null);
   const [savingCopy, setSavingCopy] = useState(false);
 
+  const sessionsSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+
   const loadSessions = async () => {
+    const seq = ++sessionsSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await listSessions(25);
+      if (sessionsSeqRef.current !== seq) return;
       setSessions(res.sessions);
       if (res.sessions.length > 0 && !selectedId) {
         setSelectedId(res.sessions[0].session_id);
       }
-      const detailEntries = await Promise.all(
-        res.sessions.map(async (s) => {
-          try {
-            const d = await getSessionDetail(s.session_id);
-            return [s.session_id, d] as const;
-          } catch {
-            return null;
-          }
-        })
-      );
-      const nextMap: Record<string, SessionDetailResponse> = {};
-      detailEntries.forEach((entry) => {
-        if (entry) nextMap[entry[0]] = entry[1];
-      });
-      setSessionDetailsMap(nextMap);
     } catch (err) {
+      if (sessionsSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : 'Failed to load sessions');
     } finally {
-      setLoading(false);
+      if (sessionsSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     void loadSessions();
+    return () => {
+      sessionsSeqRef.current += 1;
+    };
   }, []);
 
   useEffect(() => {
     setPendingCopyProfile(null);
-    if (!selectedId) return;
+    if (!selectedId) {
+      setDetail(null);
+      setReadiness(null);
+      return;
+    }
     let cancelled = false;
+    const seq = ++detailSeqRef.current;
     const fetchDetail = async () => {
+      setError(null);
       try {
         const d = await getSessionDetail(selectedId);
-        if (!cancelled) {
+        if (!cancelled && detailSeqRef.current === seq) {
           setDetail(d);
-          setSessionDetailsMap((prev) => ({ ...prev, [d.session_id]: d }));
         }
-      } catch {
-        if (!cancelled) setDetail(null);
+      } catch (err) {
+        if (!cancelled && detailSeqRef.current === seq) {
+          setDetail(null);
+          setError(err instanceof Error ? err.message : 'Failed to load session details');
+        }
       }
       try {
         const r = await getReadinessSession(selectedId);
-        if (!cancelled) setReadiness(r);
-      } catch {
-        if (!cancelled) setReadiness(null);
+        if (!cancelled && detailSeqRef.current === seq) {
+          setReadiness(r);
+        }
+      } catch (err) {
+        if (!cancelled && detailSeqRef.current === seq) {
+          setReadiness(null);
+          if (!(err instanceof ApiError && err.status === 404)) {
+            setError(err instanceof Error ? err.message : 'Failed to load readiness progress');
+          }
+        }
       }
     };
     void fetchDetail();
@@ -171,27 +122,21 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
   const allEvaluations = detail?.evaluation_results ?? [];
   const conflictEvals = allEvaluations.filter((e) => e.status === 'CONFLICT');
   const eligibleCount = allEvaluations.filter((e) => e.status === 'ELIGIBLE').length;
-  const handoutSchemes: SchemeEvaluation[] = allEvaluations.filter(
-    (e) => e.status === 'ELIGIBLE' || e.status === 'INCOMPLETE' || e.status === 'CONFLICT'
+  const handoutSchemes: SchemeEvaluation[] = [...allEvaluations].sort(
+    (a, b) => (STATUS_PRIORITY[a.status] ?? 9) - (STATUS_PRIORITY[b.status] ?? 9)
   );
 
   const combinedRiskWarnings: RiskWarning[] = (() => {
     const map = new Map<string, RiskWarning>();
     (detail?.risk_warnings ?? []).forEach((rw) => map.set(rw.risk_code, rw));
-    (readiness?.risk_warnings ?? []).forEach((rw) => map.set(rw.risk_code, rw));
-    if (!detail?.risk_warnings && !readiness?.risk_warnings) {
-      getProfileRiskIndicators(activeProfile).forEach((rw) => {
-        if (!map.has(rw.risk_code)) map.set(rw.risk_code, rw);
-      });
-    }
+    (readiness?.risk_warnings ?? []).forEach((rw) => {
+      if (!map.has(rw.risk_code)) map.set(rw.risk_code, rw);
+    });
     return Array.from(map.values());
   })();
 
-  const formatCaseHeadline = (
-    summary: SessionSummary,
-    sessDetail?: SessionDetailResponse
-  ): string => {
-    const prof = sessDetail?.confirmed_profile ?? sessDetail?.extracted_profile;
+  const formatCaseHeadline = (summary: SessionSummary): string => {
+    const prof = summary.profile_summary;
     if (!prof) {
       return summary.is_profile_confirmed ? t('confirmedCaseHeadline') : t('draftCaseHeadline');
     }
@@ -227,14 +172,14 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
         language,
         mode: 'csc_operator',
       });
-      const nextDetail: HelperSessionDetail = {
+      const nextDetail: SessionDetailResponse = {
         ...detail,
         confirmed_profile: updated,
         evaluation_results: evalRes.evaluations,
         risk_warnings: evalRes.risk_warnings,
       };
       setDetail(nextDetail);
-      setSessionDetailsMap((prev) => ({ ...prev, [nextDetail.session_id]: nextDetail }));
+      void loadSessions();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setPendingCopyProfile(updated);
@@ -261,7 +206,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
       const res = await listSessions(25);
       setSessions(res.sessions);
       setSelectedId(evalRes.session_id);
-      const copiedDetail: HelperSessionDetail = {
+      const copiedDetail: SessionDetailResponse = {
         session_id: evalRes.session_id,
         mode: 'csc_operator',
         language,
@@ -276,7 +221,6 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
         disclaimer: evalRes.disclaimer,
       };
       setDetail(copiedDetail);
-      setSessionDetailsMap((prev) => ({ ...prev, [evalRes.session_id]: copiedDetail }));
       setReadiness(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save new case copy');
@@ -315,9 +259,9 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-lg items-start">
         {/* Left Sidebar: Saved Citizen Cases */}
-        <aside className="lg:col-span-4 bg-surface-card border border-outline-subtle rounded-lg p-md shadow-sm flex flex-col gap-sm no-print">
+        <aside className="bg-surface-card border border-outline-subtle rounded-lg p-md shadow-sm flex flex-col gap-sm no-print">
           <h2 className="font-title text-title-md text-on-surface px-sm py-xs">
             {t('savedCasesTitle', { count: sessions.length })}
           </h2>
@@ -334,7 +278,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
           {sessions.map((s) => {
             const active = s.session_id === selectedId;
             const modeLabel = s.mode === 'csc_operator' ? t('modeHelper') : t('modeCitizen');
-            const headline = formatCaseHeadline(s, sessionDetailsMap[s.session_id]);
+            const headline = formatCaseHeadline(s);
             return (
               <button
                 key={s.session_id}
@@ -364,7 +308,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
         </aside>
 
         {/* Main / Right Area: Mismatch Resolver + Detailed Citizen Handout */}
-        <div className="lg:col-span-8 print:col-span-12 flex flex-col gap-lg">
+        <div className="min-w-0 print:col-span-full flex flex-col gap-lg">
           {/* Detail Mismatch Resolver */}
           <section
             className={`bg-surface-card border border-outline-subtle rounded-lg p-lg shadow-sm flex flex-col gap-lg ${
@@ -582,15 +526,19 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                         const badgeClass =
                           ev.status === 'ELIGIBLE'
                             ? 'bg-emerald-surface text-on-emerald-surface border-emerald-border'
-                            : ev.status === 'INCOMPLETE'
-                              ? 'bg-amber-surface text-on-amber-surface border-amber-border'
-                              : 'bg-coral-surface text-on-coral-surface border-coral-border';
+                            : ev.status === 'CONFLICT'
+                              ? 'bg-coral-surface text-on-coral-surface border-coral-border'
+                              : ev.status === 'INCOMPLETE'
+                                ? 'bg-amber-surface text-on-amber-surface border-amber-border'
+                                : 'bg-slate-surface text-on-slate-surface border-slate-border';
                         const statusText =
                           ev.status === 'ELIGIBLE'
                             ? t('mayQualify')
-                            : ev.status === 'INCOMPLETE'
-                              ? t('needMoreInfo')
-                              : t('detailsDontMatch');
+                            : ev.status === 'CONFLICT'
+                              ? t('detailsDontMatch')
+                              : ev.status === 'INCOMPLETE'
+                                ? t('needMoreInfo')
+                                : t('notEligibleYet');
                         return (
                           <li
                             key={ev.scheme_id}

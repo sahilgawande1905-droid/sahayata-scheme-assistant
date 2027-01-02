@@ -11,6 +11,8 @@ const resources = {
       navScorecard: 'Quality Scorecard',
       startNewCheck: 'Start New Check',
       restoringSession: 'Restoring your saved check...',
+      restoreSessionError:
+        'Could not reach the server to restore your saved session. Please check that the backend is running and reload.',
       disclaimer: 'Guidance only - not a guarantee of official approval.',
       practiceMode: 'Local demonstration rules — not a live government portal',
 
@@ -165,7 +167,7 @@ const resources = {
       alreadyHeldTitle: 'Already have some of these documents?',
       alreadyHeldHint:
         'Select documents you already have to update office visits and wait times.',
-      allDocsHeldTitle: 'You already have every required document!',
+      allDocsHeldTitle: '0 office visits needed — all required documents are already held',
       allDocsHeldSubtext:
         'Uncheck any document above if you still need to collect or renew it.',
       docStatusLabel: 'Document status',
@@ -263,6 +265,8 @@ const resources = {
       navScorecard: 'गुणवत्ता स्कोरकार्ड',
       startNewCheck: 'नई जांच शुरू करें',
       restoringSession: 'आपका सहेजा गया सत्र वापस लाया जा रहा है...',
+      restoreSessionError:
+        'सहेजा गया सत्र लोड करने के लिए सर्वर से संपर्क नहीं हो सका। कृपया बैकएंड जांचें और पुनः लोड करें।',
       disclaimer:
         'केवल मार्गदर्शन के लिए — यह आधिकारिक स्वीकृति का आश्वासन या प्रमाण नहीं है। अंतिम निर्णय संबंधित कार्यालय द्वारा किया जाता है।',
       practiceMode: 'स्थानीय प्रदर्शन नियम — यह कोई लाइव सरकारी पोर्टल नहीं है',
@@ -418,7 +422,7 @@ const resources = {
       alreadyHeldTitle: 'क्या इनमें से कुछ दस्तावेज़ आपके पास पहले से हैं?',
       alreadyHeldHint:
         'कार्यालय यात्राएँ और प्रतीक्षा समय अपडेट करने के लिए पहले से मौजूद दस्तावेज़ चुनें।',
-      allDocsHeldTitle: 'आपके पास सभी आवश्यक दस्तावेज़ पहले से मौजूद हैं!',
+      allDocsHeldTitle: '0 कार्यालय यात्राएं आवश्यक — सभी आवश्यक दस्तावेज़ पहले से मौजूद हैं',
       allDocsHeldSubtext:
         'यदि कोई दस्तावेज़ अभी बनवाना या नवीनीकृत कराना है तो ऊपर से हटा दें।',
       docStatusLabel: 'दस्तावेज़ स्थिति',
@@ -515,6 +519,8 @@ const resources = {
       navScorecard: 'गुणवत्ता स्कोअरकार्ड',
       startNewCheck: 'नवीन तपासणी सुरू करा',
       restoringSession: 'तुमची जतन केलेली माहिती परत आणली जात आहे...',
+      restoreSessionError:
+        'जतन केलेले सत्र परत आणण्यासाठी सर्व्हरशी संपर्क होऊ शकला नाही. कृपया बॅकएंड तपासा आणि पुन्हा लोड करा.',
       disclaimer:
         'केवळ मार्गदर्शनासाठी — ही अधिकृत मंजुरी किंवा खात्री नाही. अंतिम निर्णय संबंधित कार्यालयाकडून घेतला जातो.',
       practiceMode: 'स्थानिक प्रात्यक्षिक नियम — हे थेट सरकारी पोर्टल नाही',
@@ -670,7 +676,7 @@ const resources = {
       alreadyHeldTitle: 'यापैकी काही कागदपत्रे तुमच्याकडे आधीपासून आहेत का?',
       alreadyHeldHint:
         'कार्यालय भेटी आणि लागणारा वेळ अपडेट करण्यासाठी आधीपासून असलेली कागदपत्रे निवडा.',
-      allDocsHeldTitle: 'तुमच्याकडे सर्व आवश्यक कागदपत्रे आधीपासून आहेत!',
+      allDocsHeldTitle: '0 कार्यालय भेटी आवश्यक — सर्व आवश्यक कागदपत्रे आधीपासून आहेत',
       allDocsHeldSubtext:
         'जर कोणतेही कागदपत्र अजून काढायचे किंवा नूतनीकरण करायचे असेल तर वरून काढा.',
       docStatusLabel: 'कागदपत्र स्थिती',

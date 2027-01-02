@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -273,7 +274,67 @@ SYNTHETIC_PERSONAS: list[dict[str, Any]] = [
 ]
 
 
+def classify_outcome_category(persona: dict[str, Any]) -> str:
+    """Classify a synthetic benchmark scenario into a clean UI outcome category."""
+    if persona.get("expected_risks"):
+        return "Risk Flagged"
+    expected_vals = set(persona.get("expected_statuses", {}).values())
+    if "CONFLICT" in expected_vals:
+        return "Conflict"
+    if "ELIGIBLE" in expected_vals:
+        return "Eligible"
+    if "near-miss" in str(persona.get("description", "")).lower():
+        return "Near-Miss"
+    if "INCOMPLETE" in expected_vals:
+        return "Incomplete"
+    return "Near-Miss"
+
+
+def compute_benchmark_version(conn: sqlite3.Connection) -> str:
+    """Compute a deterministic fingerprint over personas, active schemes, documents, and mock records."""
+    schemes = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT scheme_id, name, jurisdiction, rules_json, required_doc_ids_json, effective_date
+            FROM schemes WHERE is_active = 1 ORDER BY scheme_id
+            """
+        ).fetchall()
+    ]
+    docs = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT doc_id, name, issuing_office, avg_wait_days, prerequisites_json, fees_inr
+            FROM documents_dag ORDER BY doc_id
+            """
+        ).fetchall()
+    ]
+    app_recs = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT record_id, persona_id, aadhaar_bank_seeded, bank_account_status,
+                   expired_certificates_json, income_cert_days_old, name_dob_mismatch
+            FROM synthetic_application_records ORDER BY record_id
+            """
+        ).fetchall()
+    ]
+    payload = json.dumps(
+        {
+            "personas": SYNTHETIC_PERSONAS,
+            "schemes": schemes,
+            "documents_dag": docs,
+            "synthetic_application_records": app_recs,
+            "runner_schema_v": 2,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
 def run_synthetic_benchmark(conn: sqlite3.Connection, triggered_by: str = "api") -> dict[str, Any]:
+    benchmark_version = compute_benchmark_version(conn)
     persona_results: list[dict[str, Any]] = []
     passed_count = 0
 
@@ -340,6 +401,7 @@ def run_synthetic_benchmark(conn: sqlite3.Connection, triggered_by: str = "api")
                 for s_id in persona["expected_statuses"]
             },
             "passed": passed,
+            "outcome_category": classify_outcome_category(persona),
             "notes": notes,
         })
 
@@ -358,14 +420,17 @@ def run_synthetic_benchmark(conn: sqlite3.Connection, triggered_by: str = "api")
         "eligibility_accuracy_pct": eligibility_accuracy_pct,
         "checklist_completeness_pct": checklist_completeness_pct,
         "uncertain_handling_rate_pct": uncertain_handling_rate_pct,
+        "matched_checks": matched_cells,
+        "total_checks": total_cells,
+        "benchmark_version": benchmark_version,
     }
 
     conn.execute(
         """
         INSERT INTO eval_runs (
             run_id, total_personas, passed_personas, failed_personas,
-            accuracy_pct, results_json, triggered_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            accuracy_pct, results_json, triggered_by, benchmark_version, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             run_id,
@@ -375,6 +440,7 @@ def run_synthetic_benchmark(conn: sqlite3.Connection, triggered_by: str = "api")
             accuracy,
             json.dumps(stored_payload),
             triggered_by,
+            benchmark_version,
             created_at,
         ),
     )
@@ -390,5 +456,8 @@ def run_synthetic_benchmark(conn: sqlite3.Connection, triggered_by: str = "api")
         "eligibility_accuracy_pct": eligibility_accuracy_pct,
         "checklist_completeness_pct": checklist_completeness_pct,
         "uncertain_handling_rate_pct": uncertain_handling_rate_pct,
+        "matched_checks": matched_cells,
+        "total_checks": total_cells,
+        "benchmark_version": benchmark_version,
         "persona_results": persona_results,
     }

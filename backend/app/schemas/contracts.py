@@ -157,11 +157,14 @@ class DagNodeOut(BaseModel):
     name: str
     avg_wait_days: int
     held: bool
+    status: str = "PENDING"
+    required_by_schemes: list[str] = Field(default_factory=list)
 
 
 class ReadinessDagResponse(BaseModel):
     session_id: str
     total_unique_docs: int
+    remaining_docs: int = 0
     critical_path_days: int
     critical_path_doc_ids: list[str]
     office_groups: list[OfficeGroupOut]
@@ -212,6 +215,9 @@ class SessionSummaryOut(BaseModel):
     mode: Literal["citizen", "csc_operator"]
     language: str
     is_profile_confirmed: bool
+    profile_summary: dict[str, Any] | None = None
+    conflict_count: int = 0
+    eligible_count: int = 0
     created_at: str
     updated_at: str
 
@@ -230,6 +236,9 @@ class SessionDetailResponse(BaseModel):
     confirmed_profile: dict[str, Any] | None = None
     is_profile_confirmed: bool
     evaluation_results: list[dict[str, Any]] | None = None
+    intake_meta: dict[str, Any] | None = None
+    risk_warnings: list[RiskWarningOut] | None = None
+    already_held_doc_ids: list[str] | None = None
     created_at: str
     updated_at: str
     disclaimer: str = MANDATORY_DISCLAIMER
@@ -241,6 +250,7 @@ class PersonaResultOut(BaseModel):
     expected_statuses: dict[str, str]
     actual_statuses: dict[str, str]
     passed: bool
+    outcome_category: str | None = None
     notes: str
 
 
@@ -254,5 +264,8 @@ class BenchmarkResponse(BaseModel):
     eligibility_accuracy_pct: float = 0.0
     checklist_completeness_pct: float = 0.0
     uncertain_handling_rate_pct: float = 0.0
+    matched_checks: int | None = None
+    total_checks: int | None = None
+    benchmark_version: str | None = None
     persona_results: list[PersonaResultOut]
     disclaimer: str = MANDATORY_DISCLAIMER

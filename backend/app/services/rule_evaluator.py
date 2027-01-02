@@ -100,6 +100,11 @@ def _eval_clause(clause: dict[str, Any], profile: dict[str, Any]) -> tuple[str, 
             raise ValueError(f"Field '{field}' requires a numeric value, got {type(val).__name__}.")
         return val
 
+    def _fmt_num(val: float | int) -> str:
+        if isinstance(val, int) or float(val).is_integer():
+            return str(int(val))
+        return f"{round(float(val), 2):g}"
+
     if op == "eq":
         passed = actual == expected
         gap = None if passed else {
@@ -118,7 +123,7 @@ def _eval_clause(clause: dict[str, Any], profile: dict[str, Any]) -> tuple[str, 
             "field": field,
             "actual_value": num_actual,
             "required_condition": f">= {expected}",
-            "gap_summary": f"{field} is {num_actual}, below minimum {expected} by {expected - num_actual}.",
+            "gap_summary": f"{field} is {_fmt_num(num_actual)}, below minimum {_fmt_num(expected)} by {_fmt_num(expected - num_actual)}.",
             "clause_id": clause_id,
         }
         return ("PASS" if passed else "FAIL"), gap
@@ -130,7 +135,7 @@ def _eval_clause(clause: dict[str, Any], profile: dict[str, Any]) -> tuple[str, 
             "field": field,
             "actual_value": num_actual,
             "required_condition": f"<= {expected}",
-            "gap_summary": f"{field} is {num_actual}, exceeding limit {expected} by {num_actual - expected}.",
+            "gap_summary": f"{field} is {_fmt_num(num_actual)}, exceeding limit {_fmt_num(expected)} by {_fmt_num(num_actual - expected)}.",
             "clause_id": clause_id,
         }
         return ("PASS" if passed else "FAIL"), gap
@@ -143,9 +148,9 @@ def _eval_clause(clause: dict[str, Any], profile: dict[str, Any]) -> tuple[str, 
             gap = None
         else:
             if num_actual < low:
-                summary = f"{field} is {num_actual}, below range [{low}, {high}] by {low - num_actual}."
+                summary = f"{field} is {_fmt_num(num_actual)}, below range [{_fmt_num(low)}, {_fmt_num(high)}] by {_fmt_num(low - num_actual)}."
             else:
-                summary = f"{field} is {num_actual}, above range [{low}, {high}] by {num_actual - high}."
+                summary = f"{field} is {_fmt_num(num_actual)}, above range [{_fmt_num(low)}, {_fmt_num(high)}] by {_fmt_num(num_actual - high)}."
             gap = {
                 "field": field,
                 "actual_value": num_actual,
@@ -175,12 +180,19 @@ def evaluate_profile(
     scheme_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Deterministically evaluate a confirmed profile against active schemes."""
-    if scheme_ids:
-        placeholders = ",".join("?" for _ in scheme_ids)
+    if scheme_ids is not None:
+        unique_scheme_ids = list(dict.fromkeys(scheme_ids))
+        if not unique_scheme_ids:
+            raise ValueError("scheme_ids must not be empty.")
+        placeholders = ",".join("?" for _ in unique_scheme_ids)
         rows = conn.execute(
             f"SELECT * FROM schemes WHERE is_active = 1 AND scheme_id IN ({placeholders}) ORDER BY scheme_id",
-            scheme_ids,
+            unique_scheme_ids,
         ).fetchall()
+        found_ids = {r["scheme_id"] for r in rows}
+        unknown_ids = [s for s in unique_scheme_ids if s not in found_ids]
+        if unknown_ids:
+            raise ValueError(f"Unknown or inactive scheme_id(s): {', '.join(unknown_ids)}")
     else:
         rows = conn.execute(
             "SELECT * FROM schemes WHERE is_active = 1 ORDER BY scheme_id"

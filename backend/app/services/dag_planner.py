@@ -179,12 +179,13 @@ def build_readiness_dag(
 
     required_doc_ids = set(doc_to_schemes.keys())
 
-    # Build NetworkX DiGraph for remaining (non-held) documents
+    # Build NetworkX DiGraph; held or already OBTAINED docs contribute 0 remaining wait days
     graph = nx.DiGraph()
     for d_id in required_doc_ids:
         is_held = d_id in held_set
-        wait = 0 if is_held else doc_catalog[d_id]["avg_wait_days"]
-        graph.add_node(d_id, avg_wait_days=wait, held=is_held)
+        is_satisfied = is_held or status_map.get(d_id) == "OBTAINED"
+        wait = 0 if is_satisfied else doc_catalog[d_id]["avg_wait_days"]
+        graph.add_node(d_id, avg_wait_days=wait, held=is_held, satisfied=is_satisfied)
 
     for d_id in required_doc_ids:
         for prereq_id in doc_catalog[d_id]["prerequisites"]:
@@ -209,17 +210,17 @@ def build_readiness_dag(
         preds = list(graph.predecessors(node))
         if not preds:
             best_dist[node] = node_wait
-            best_path[node] = [node] if not graph.nodes[node]["held"] else []
+            best_path[node] = [node] if not graph.nodes[node]["satisfied"] else []
         else:
             best_pred = max(preds, key=lambda p: best_dist[p])
             best_dist[node] = best_dist[best_pred] + node_wait
-            suffix = [node] if not graph.nodes[node]["held"] else []
+            suffix = [node] if not graph.nodes[node]["satisfied"] else []
             best_path[node] = best_path[best_pred] + suffix
 
     if topo_order:
         end_node = max(topo_order, key=lambda n: best_dist[n])
         critical_path_days = best_dist[end_node]
-        critical_path_doc_ids = best_path[end_node]
+        critical_path_doc_ids = [] if critical_path_days == 0 else best_path[end_node]
     else:
         critical_path_days = 0
         critical_path_doc_ids = []
@@ -252,6 +253,8 @@ def build_readiness_dag(
             "name": doc_catalog[d_id]["name"],
             "avg_wait_days": doc_catalog[d_id]["avg_wait_days"],
             "held": d_id in held_set,
+            "status": status_map.get(d_id, "PENDING"),
+            "required_by_schemes": sorted(doc_to_schemes[d_id]),
         }
         for d_id in topo_order
     ]
@@ -259,6 +262,7 @@ def build_readiness_dag(
 
     return {
         "total_unique_docs": len(required_doc_ids),
+        "remaining_docs": len(non_held_ids),
         "critical_path_days": critical_path_days,
         "critical_path_doc_ids": critical_path_doc_ids,
         "office_groups": office_groups,

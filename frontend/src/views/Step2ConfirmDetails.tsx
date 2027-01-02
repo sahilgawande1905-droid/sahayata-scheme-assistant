@@ -117,11 +117,13 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
     onChangeProfile({ ...profile, [key]: val });
   };
 
-  const parseIntOrNull = (raw: string): number | null => {
+  const parseIntOrNull = (raw: string, minVal = 0, maxVal?: number): number | null => {
     const cleaned = raw.replace(/[^0-9]/g, '');
     if (!cleaned) return null;
     const n = Number.parseInt(cleaned, 10);
-    return Number.isFinite(n) ? n : null;
+    if (!Number.isFinite(n)) return null;
+    const clampedMin = Math.max(minVal, n);
+    return maxVal !== undefined ? Math.min(maxVal, clampedMin) : clampedMin;
   };
 
   const isFieldMissing = (field: keyof CitizenProfile): boolean =>
@@ -255,7 +257,12 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
               type="text"
               inputMode="numeric"
               value={profile.age ?? ''}
-              onChange={(e) => updateField('age', parseIntOrNull(e.target.value))}
+              onChange={(e) => updateField('age', parseIntOrNull(e.target.value, 0, 120))}
+              onBlur={() => {
+                if (profile.age != null) {
+                  updateField('age', Math.min(120, Math.max(0, profile.age)));
+                }
+              }}
               placeholder={t('notSpecified')}
               className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md tabular-nums focus:border-primary focus:ring-2 focus:ring-primary-container"
             />
@@ -403,7 +410,12 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
               type="text"
               inputMode="numeric"
               value={profile.annual_income_inr ?? ''}
-              onChange={(e) => updateField('annual_income_inr', parseIntOrNull(e.target.value))}
+              onChange={(e) => updateField('annual_income_inr', parseIntOrNull(e.target.value, 0))}
+              onBlur={() => {
+                if (profile.annual_income_inr != null) {
+                  updateField('annual_income_inr', Math.max(0, profile.annual_income_inr));
+                }
+              }}
               placeholder={t('notSpecified')}
               className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md tabular-nums focus:border-primary focus:ring-2 focus:ring-primary-container"
             />

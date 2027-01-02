@@ -401,3 +401,211 @@ def test_fallback_marathi_maharashtra_state_extraction(client, monkeypatch):
         "मी महाराष्ट्रात राहते.", {}
     )
     assert inflected_ext["state"] == "Maharashtra"
+
+
+def test_readiness_stale_row_cleanup_and_all_held_returns_200(client):
+    sid = "sess_dag_cleanup_held"
+    r1 = client.post(
+        "/api/readiness/dag",
+        json={"session_id": sid, "scheme_ids": ["IGNWPS"]},
+    )
+    assert r1.status_code == 200
+    tok = r1.headers["X-Session-Token"]
+    ignwps_docs = {n["doc_id"] for n in r1.json()["dag_nodes"]}
+    assert "DOC_WIDOW_CERT" in ignwps_docs
+
+    # Switch schemes on same session to PM_KISAN and mark all PM_KISAN docs held
+    pm_kisan_docs = ["DOC_AADHAAR", "DOC_BANK_SEED", "DOC_LAND_RECORD"]
+    r2 = client.post(
+        "/api/readiness/dag",
+        headers={"X-Session-Token": tok},
+        json={
+            "session_id": sid,
+            "scheme_ids": ["PM_KISAN"],
+            "already_held_doc_ids": pm_kisan_docs,
+        },
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["remaining_docs"] == 0
+    assert d2["critical_path_days"] == 0
+    assert d2["critical_path_doc_ids"] == []
+
+    # GET /api/readiness must return 200 (not 404) and zero stale IGNWPS docs
+    g = client.get(f"/api/readiness/{sid}")
+    assert g.status_code == 200
+    tracked_ids = {d["doc_id"] for d in g.json()["documents"]}
+    assert tracked_ids == set(pm_kisan_docs)
+    assert "DOC_WIDOW_CERT" not in tracked_ids
+
+
+def test_fallback_preset3_tax_payer_and_devanagari_pii_income(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    r = client.post(
+        "/api/intake/extract",
+        json={
+            "raw_text": "I am a 65 year old farmer with a BPL card and I also pay income tax.",
+            "language": "en",
+        },
+    )
+    assert r.status_code == 200
+    prof = r.json()["extracted_profile"]
+    assert prof["age"] == 65
+    assert prof["occupation"] == "farmer"
+    assert prof["bpl_card_holder"] is True
+    assert prof["income_tax_payer"] is True
+
+    # Devanagari phone redaction + Devanagari income units + Marathi occupation
+    mr_raw = "मी शेतात काम करणारा शेतकरी आहे, माझे वार्षिक उत्पन्न १.५ लाख रुपये आणि फोन ९८७६५४३२१० आहे."
+    scrubbed = ai_intake.redact_pii(mr_raw)
+    assert "९८७६५४३२१०" not in scrubbed
+    assert "[REDACTED_PHONE]" in scrubbed
+
+    mr_ext, _ = ai_intake._deterministic_rule_extract(scrubbed, {})
+    assert mr_ext["occupation"] == "farmer"
+    assert mr_ext["annual_income_inr"] == 150000
+
+    hi_ext, _ = ai_intake._deterministic_rule_extract(
+        "मैं एक बेरोज़गार युवा हूँ और मेरी आय 45 हजार रुपये है।", {}
+    )
+    assert hi_ext["occupation"] == "unemployed"
+    assert hi_ext["annual_income_inr"] == 45000
+
+
+def test_evaluate_requires_token_on_draft_and_extract_cannot_unconfirm(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    r_in = client.post(
+        "/api/intake/extract",
+        json={"session_id": "sess_lock_guard", "raw_text": "I am 64 years old widow."},
+    )
+    assert r_in.status_code == 200
+    tok = r_in.headers["X-Session-Token"]
+
+    # Token-bearing draft must reject /api/evaluate without matching X-Session-Token
+    r_eval_no_tok = client.post(
+        "/api/evaluate",
+        json={
+            "session_id": "sess_lock_guard",
+            "confirmed": True,
+            "confirmed_profile": {"age": 64, "marital_status": "widow"},
+        },
+    )
+    assert r_eval_no_tok.status_code == 403
+
+    r_eval_ok = client.post(
+        "/api/evaluate",
+        headers={"X-Session-Token": tok},
+        json={
+            "session_id": "sess_lock_guard",
+            "confirmed": True,
+            "confirmed_profile": {"age": 64, "marital_status": "widow"},
+        },
+    )
+    assert r_eval_ok.status_code == 200
+
+    # Unauthenticated /api/intake/extract cannot overwrite or un-confirm locked session
+    r_in_unauth = client.post(
+        "/api/intake/extract",
+        json={"session_id": "sess_lock_guard", "raw_text": "I am 20 years old student."},
+    )
+    assert r_in_unauth.status_code == 403
+
+    detail = client.get("/api/sessions/sess_lock_guard").json()
+    assert detail["is_profile_confirmed"] is True
+
+
+def test_eval_benchmark_auto_invalidates_on_version_mismatch(client, isolated_db):
+    r1 = client.get("/api/eval/benchmark?run=false")
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["benchmark_version"]
+    assert d1["matched_checks"] == 84
+    assert d1["total_checks"] == 84
+    assert all(p["outcome_category"] for p in d1["persona_results"])
+
+    # Corrupt cached row with an outdated benchmark_version to simulate code/persona change
+    isolated_db.execute(
+        "UPDATE eval_runs SET benchmark_version = 'stale_old_ver' WHERE run_id = ?",
+        (d1["run_id"],),
+    )
+    isolated_db.commit()
+
+    r2 = client.get("/api/eval/benchmark?run=false")
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["run_id"] != d1["run_id"]
+    assert d2["benchmark_version"] == d1["benchmark_version"]
+
+
+def test_sessions_summary_and_persisted_metadata(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    r_in = client.post(
+        "/api/intake/extract",
+        json={
+            "session_id": "sess_meta_persist",
+            "raw_text": "I am a 62 year old widow in Maharashtra earning 45000.",
+        },
+    )
+    assert r_in.status_code == 200
+    tok = r_in.headers["X-Session-Token"]
+
+    r_eval = client.post(
+        "/api/evaluate",
+        headers={"X-Session-Token": tok},
+        json={
+            "session_id": "sess_meta_persist",
+            "confirmed": True,
+            "confirmed_profile": {
+                "age": 62,
+                "gender": "female",
+                "marital_status": "widow",
+                "state": "Maharashtra",
+                "annual_income_inr": 45000,
+                "bpl_card_holder": True,
+                "aadhaar_bank_seeded": False,
+            },
+        },
+    )
+    assert r_eval.status_code == 200
+
+    listed = client.get("/api/sessions?limit=10").json()["sessions"]
+    item = next(s for s in listed if s["session_id"] == "sess_meta_persist")
+    assert item["profile_summary"]["age"] == 62
+    assert item["profile_summary"]["state"] == "Maharashtra"
+    assert item["eligible_count"] >= 2
+    assert item["conflict_count"] == 0
+
+    detail = client.get("/api/sessions/sess_meta_persist").json()
+    assert detail["intake_meta"] is not None
+    assert "missing_fields" in detail["intake_meta"]
+    assert len(detail["risk_warnings"]) == 1
+    assert detail["risk_warnings"][0]["risk_code"] == "AADHAAR_UNSEEDED"
+
+
+def test_float_gap_rounding_and_dynamic_expired_cert_message(isolated_db):
+    evals = evaluate_profile(
+        isolated_db,
+        {
+            "age": 20,
+            "state": "Maharashtra",
+            "occupation": "student",
+            "annual_income_inr": 100000,
+            "social_category": "OBC",
+            "attendance_pct": 74.4,
+        },
+        scheme_ids=["STATE_POST_MATRIC_SCHOLARSHIP"],
+    )
+    gap = evals[0]["near_miss_gaps"][0]["gap_summary"]
+    assert "0.6000000" not in gap
+    assert "0.6." in gap
+
+    from app.services.risk_scanner import scan_submission_risks
+
+    risks = scan_submission_risks(
+        {"expired_certificates": ["DOC_CASTE_CERT", "DOC_DOMICILE"]},
+        conn=isolated_db,
+    )
+    assert len(risks) == 1
+    assert "Caste / Category Certificate" in risks[0]["message"]
+    assert "Domicile / Residence Certificate" in risks[0]["message"]
+    assert "Income Certificate > 365 days" not in risks[0]["message"]

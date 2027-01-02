@@ -20,7 +20,7 @@ AI_TIMEOUT_SECONDS = 15.0
 
 _PII_ID12_RE = re.compile(r"(?<!\d)\d{4}(?:[\s-]?\d{4}){2}(?!\d)")
 _PII_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_PII_PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)")
+_PII_PHONE_RE = re.compile(r"(?<!\d)(?:\+?(?:91|९१)[\s-]?)?[6-9\u096C-\u096F]\d{4}[\s-]?\d{5}(?!\d)")
 
 _HTML_BLOCK_RE = re.compile(r"<(?:script|style)\b[^>]*>.*?</(?:script|style)>", re.IGNORECASE | re.DOTALL)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -367,24 +367,25 @@ def _has_valid_api_key() -> bool:
 def _extract_annual_income(text: str) -> int | None:
     """Parse plain-English, Hindi, and Marathi annual income expressions into INR."""
     lakh_match = re.search(
-        r"(?:income|earn(?:ing|s)?|salary|rs\.?|inr|₹|आय|उत्पन्न)?\s*(?:is|of|around|about|hai|:)?\s*(\d+(?:\.\d+)?)\s*(?:lakh|lakhs|lac|lacs|lpa)\b",
+        r"(?:income|earn(?:ing|s)?|salary|rs\.?|inr|₹|आय|उत्पन्न)?\s*(?:is|of|around|about|hai|है|आहे|:)?\s*(\d+(?:\.\d+)?)\s*(?:(?:lakh|lakhs|lac|lacs|lpa)\b|लाख(?![\u0900-\u097F]))",
         text,
     )
     if lakh_match:
         return int(round(float(lakh_match.group(1)) * 100_000))
 
     k_match = re.search(
-        r"(?:income|earn(?:ing|s)?|salary|rs\.?|inr|₹)\s*(?:is|of|around|about|hai|:)?\s*(\d+(?:\.\d+)?)\s*k\b"
-        r"|\b(\d+(?:\.\d+)?)\s*k\s*(?:/\s*(?:yr|year|annum)|per\s*(?:year|annum)|a\s*year|annual(?:ly)?)\b",
+        r"(?:income|earn(?:ing|s)?|salary|rs\.?|inr|₹|आय|उत्पन्न)\s*(?:is|of|around|about|hai|है|आहे|:)?\s*(\d+(?:\.\d+)?)\s*(?:k\b|(?:हजार|हज़ार)(?![\u0900-\u097F]))"
+        r"|\b(\d+(?:\.\d+)?)\s*k\s*(?:/\s*(?:yr|year|annum)|per\s*(?:year|annum)|a\s*year|annual(?:ly)?)\b"
+        r"|(\d+(?:\.\d+)?)\s*(?:हजार|हज़ार)(?![\u0900-\u097F])",
         text,
     )
     if k_match:
-        raw_val = k_match.group(1) or k_match.group(2)
+        raw_val = k_match.group(1) or k_match.group(2) or k_match.group(3)
         return int(round(float(raw_val) * 1_000))
 
     num_match = re.search(
-        r"(?:income|earn(?:ing|s)?|salary|rs\.?|inr|₹|आय|उत्पन्न)\s*(?:is|of|around|about|hai|:)?\s*(\d[\d,]*)"
-        r"|\b(\d[\d,]*)\s*(?:rupees|inr|rs\.?|रुपये|रुपए|/\s*(?:yr|year|annum)|per\s*(?:year|annum)|a\s*year|annual(?:ly)?)\b",
+        r"(?:income|earn(?:ing|s)?|salary|rs\.?|inr|₹|आय|उत्पन्न)\s*(?:is|of|around|about|hai|है|आहे|:)?\s*(\d[\d,]*)"
+        r"|\b(\d[\d,]*)\s*(?:rupees|inr|rs\.?|रु\.?|रुपये|रुपए|रुपया|/\s*(?:yr|year|annum)|per\s*(?:year|annum)|a\s*year|annual(?:ly)?)\b",
         text,
     )
     if num_match:
@@ -404,7 +405,7 @@ def _deterministic_rule_extract(
 
     age_match = re.search(
         r"\b(\d{1,3})(?:\s*[-]\s*|\s*)(?:years?|yrs?|yo|saal|साल|वर्ष|वर्षांची|वर्षे)(?:\s*[-]\s*old|\s+old)?\b"
-        r"|\b(?:umar|aged?|उम्र|वय)\s*(?:is|hai|:)?\s*(\d{1,3})\b",
+        r"|\b(?:umar|aged?|उम्र|वय)\s*(?:is|hai|है|आहे|:)?\s*(\d{1,3})\b",
         text,
     )
     if age_match:
@@ -431,52 +432,120 @@ def _deterministic_rule_extract(
     if (
         re.search(r"\baadha?ar\b[^.!?;\n]{0,40}\b(?:not|un|isn'?t)\s*(?:linked|seeded|connected)\b", text)
         or re.search(r"\b(?:unlinked|unseeded)\b[^.!?;\n]{0,30}\baadha?ar\b", text)
+        or re.search(r"आधार[^.!?;\n]{0,40}(?:नहीं|नाही|नसलेले)[^.!?;\n]{0,20}(?:लिंक|जुड़|जोड|सीड)", text)
+        or re.search(r"आधार[^.!?;\n]{0,40}(?:लिंक|जुड़|जोड|सीड)[^.!?;\n]{0,20}(?:नहीं|नाही|नसलेले)", text)
     ):
         extracted["aadhaar_bank_seeded"] = False
-    elif re.search(r"\baadha?ar\b[^.!?;\n]{0,40}\b(?:linked|seeded)\b", text):
+    elif (
+        re.search(r"\baadha?ar\b[^.!?;\n]{0,40}\b(?:linked|seeded)\b", text)
+        or re.search(r"आधार[^.!?;\n]{0,40}(?:लिंक|जुड़ा|जुड़े|जोडलेले|सीड)", text)
+    ):
         extracted["aadhaar_bank_seeded"] = True
 
     if re.search(
         r"\b(?:do\s+not|don'?t|does\s+not|doesn'?t|not|no|without|never)\s+(?:(?:own|owns|have|has|owning|live\s+in|living\s+in)\s+)?(?:a\s+)?pucca\s+house\b"
-        r"|\b(?:kutcha|katcha|kaccha)\s+house\b",
+        r"|\b(?:kutcha|katcha|kaccha)\s+house\b"
+        r"|(?:पक्का\s*मकान|पक्के\s*घर)[^.!?;\n]{0,25}(?:नहीं|नाही)"
+        r"|(?:कच्चा\s*मकान|कच्चे\s*घर|झोपड़ी|झोपडी)",
         text,
     ):
         extracted["owns_pucca_house"] = False
     elif re.search(
-        r"\b(?:own|owns|have|has|live\s+in|living\s+in)\s+(?:a\s+)?pucca\s+house\b",
+        r"\b(?:own|owns|have|has|live\s+in|living\s+in)\s+(?:a\s+)?pucca\s+house\b"
+        r"|(?:पक्का\s*मकान|पक्के\s*घर)\s*(?:है|आहे)",
         text,
     ):
         extracted["owns_pucca_house"] = True
 
     if re.search(
-        r"\b(?:not\s+(?:on|in)\s+(?:the\s+)?gram\s+sabha(?:\s+(?:priority\s+)?list)?|no\s+gram\s+sabha\s+priority|without\s+gram\s+sabha\s+priority)\b",
+        r"\b(?:not\s+(?:on|in)\s+(?:the\s+)?gram\s+sabha(?:\s+(?:priority\s+)?list)?|no\s+gram\s+sabha\s+priority|without\s+gram\s+sabha\s+priority)\b"
+        r"|(?:ग्राम\s*सभा|ग्रामसभा)[^.!?;\n]{0,35}(?:नहीं|नाही)",
         text,
     ):
         extracted["gram_sabha_priority"] = False
     elif re.search(
-        r"\b(?:gram\s+sabha\s+priority(?:\s+list)?|(?:on|in)\s+(?:the\s+)?gram\s+sabha\s+(?:priority\s+)?list)\b",
+        r"\b(?:gram\s+sabha\s+priority(?:\s+list)?|(?:on|in)\s+(?:the\s+)?gram\s+sabha\s+(?:priority\s+)?list)\b"
+        r"|(?:ग्राम\s*सभा|ग्रामसभा)[^.!?;\n]{0,30}(?:प्राथमिकता|सूची|यादी)",
         text,
     ):
         extracted["gram_sabha_priority"] = True
 
-    widow_negated = bool(re.search(r"\bnot\s+(?:a\s+)?(?:widow|vidhwa)\b|विधवा\s+नहीं", text))
+    if re.search(
+        r"\b(?:do\s+not|don'?t|does\s+not|doesn'?t|not|no|never|non[-\s]*)\s*(?:an?\s+)?(?:pay(?:ing)?\s+)?income[\s-]*tax(?:\s+payer)?\b"
+        r"|(?:आयकर|इनकम\s*टैक्स|इन्कम\s*टॅक्स)\s*(?:नहीं\s*(?:भर|दे)|नाही|भरणार\s*नाही)",
+        text,
+    ):
+        extracted["income_tax_payer"] = False
+    elif re.search(
+        r"\b(?:pay(?:s|ing)?\s+income[\s-]*tax|income[\s-]*tax\s+payer|tax[\s-]*payer)\b"
+        r"|(?:आयकर\s*(?:दाता|भरत|भरणार|देत)|इनकम\s*टैक्स\s*भर|इन्कम\s*टॅक्स\s*भर)",
+        text,
+    ):
+        extracted["income_tax_payer"] = True
+
+    if re.search(
+        r"\b(?:landless|no\s+(?:cultivable|agricultural|farm)\s*land|do\s+not\s+own\s+(?:any\s+)?(?:cultivable|agricultural|farm)\s*land)\b"
+        r"|(?:खेती\s*योग्य\s*ज़मीन|शेतीयोग्य\s*जमीन|शेतजमीन)\s*(?:नहीं|नाही)",
+        text,
+    ):
+        extracted["owns_cultivable_land"] = False
+    elif re.search(
+        r"\b(?:own(?:s|ing)?|have|has)\s+(?:cultivable|agricultural|farm)\s*land\b"
+        r"|(?:खेती\s*योग्य\s*ज़मीन|शेतीयोग्य\s*जमीन|शेतजमीन)\s*(?:है|आहे)",
+        text,
+    ):
+        extracted["owns_cultivable_land"] = True
+
+    if re.search(
+        r"\bnot\s+enrolled\s+in\s+(?:a\s+)?(?:district\s+)?skill\s+cent(?:er|re)\b"
+        r"|कौशल(?:्य)?\s*केंद्र(?:ात|मध्ये| में)?\s*(?:नामांकन|नोंदणी)\s*(?:नहीं|नाही)",
+        text,
+    ):
+        extracted["skill_center_enrolled"] = False
+    elif re.search(
+        r"\benrolled\s+in\s+(?:a\s+)?(?:district\s+)?skill\s+cent(?:er|re)\b"
+        r"|कौशल(?:्य)?\s*केंद्र(?:ात|मध्ये| में)?\s*(?:नामांकित|नोंदणी)",
+        text,
+    ):
+        extracted["skill_center_enrolled"] = True
+
+    att_match = re.search(
+        r"\b(\d{1,3}(?:\.\d+)?)\s*%\s*(?:attendance|उपस्थिति|हजेरी)\b"
+        r"|(?:attendance|उपस्थिति|हजेरी)\s*(?:is|of|:|है|आहे)?\s*(\d{1,3}(?:\.\d+)?)\s*%?",
+        text,
+    )
+    if att_match:
+        att_val = float(att_match.group(1) or att_match.group(2))
+        if 0.0 <= att_val <= 100.0:
+            extracted["attendance_pct"] = att_val
+
+    if any(w in text for w in ("pregnant", "lactating", "गर्भवती", "गरोदर", "स्तनपान")):
+        extracted["is_pregnant_or_lactating"] = True
+
+    widow_negated = bool(re.search(r"\bnot\s+(?:a\s+)?(?:widow|vidhwa)\b|विधवा\s*(?:नहीं|नाही)", text))
     if not widow_negated and any(w in text for w in ["widow", "vidhwa", "विधवा"]):
         extracted["marital_status"] = "widow"
         extracted["gender"] = "female"
-    elif re.search(r"\b(?:female|woman|mother|pregnant)\b", text) or "महिला" in text:
+    elif (
+        re.search(r"\b(?:female|woman|mother|pregnant|lactating)\b", text)
+        or any(w in text for w in ("महिला", "गर्भवती", "गरोदर", "स्तनपान"))
+    ):
         extracted["gender"] = "female"
     elif re.search(r"\b(?:male|man)\b", text) or "पुरुष" in text:
         extracted["gender"] = "male"
 
-    if re.search(r"\b(?:rural|village|gram|gaon|gramin)\b", text) or any(w in text for w in ("ग्रामीण", "गांव")):
+    if (
+        re.search(r"\b(?:rural|village|gram|gaon|gramin)\b", text)
+        or any(w in text for w in ("ग्रामीण", "गाँव", "गांव", "गावात", "गाव", "खेड्यात"))
+    ):
         extracted["residence_type"] = "rural"
-    elif re.search(r"\b(?:urban|city|town)\b", text) or "शहरी" in text:
+    elif re.search(r"\b(?:urban|city|town)\b", text) or any(w in text for w in ("शहरी", "शहरात", "शहर", "नगर")):
         extracted["residence_type"] = "urban"
 
     bpl_negated = bool(
         re.search(
             r"\b(?:no|not|without|don'?t\s+have|do\s+not\s+have)\s+(?:a\s+)?(?:bpl|below\s+poverty)\b"
-            r"|बीपीएल\s*(?:कार्ड\s*)?नहीं",
+            r"|(?:बीपीएल|bpl)\s*(?:कार्ड\s*)?(?:नहीं|नाही)",
             text,
         )
     )
@@ -485,15 +554,12 @@ def _deterministic_rule_extract(
     elif any(w in text for w in ["bpl", "below poverty", "बीपीएल"]):
         extracted["bpl_card_holder"] = True
 
-    if any(w in text for w in ["student", "college", "studying", "छात्र"]):
+    if any(w in text for w in ["student", "college", "studying", "छात्र", "छात्रा", "विद्यार्थी", "विद्यार्थिनी"]):
         extracted["occupation"] = "student"
-    elif any(w in text for w in ["farmer", "farming", "kisan", "किसान"]):
+    elif any(w in text for w in ["farmer", "farming", "kisan", "किसान", "शेतकरी"]):
         extracted["occupation"] = "farmer"
-    elif any(w in text for w in ["unemployed", "no job", "बेरोजगार"]):
+    elif any(w in text for w in ["unemployed", "no job", "बेरोजगार", "बेरोज़गार"]):
         extracted["occupation"] = "unemployed"
-
-    if "pregnant" in text or "lactating" in text:
-        extracted["is_pregnant_or_lactating"] = True
 
     for cat in ["SC", "ST", "OBC", "EWS"]:
         if re.search(rf"\b{cat.lower()}\b", text):
@@ -628,25 +694,40 @@ async def _node_extract_facts(state: IntakeState) -> dict[str, Any]:
                     })
             allowed_fields = set(CitizenProfileStrict.model_fields.keys())
             merged = dict(existing)
+            valid_new_fields: dict[str, Any] = {}
             for k, v in data.items():
-                if k not in allowed_fields:
+                if k not in allowed_fields or v is None:
                     continue
-                if v is not None:
-                    if k in existing and existing[k] is not None and existing[k] != v:
-                        if not any(c.get("field") == k for c in contradictions):
-                            contradictions.append({
-                                "field": k,
-                                "previous_value": existing[k],
-                                "new_value": v,
-                                "source_turn": "current_input",
-                                "reason": _format_contradiction_reason(k, existing[k], v),
-                            })
-                    merged[k] = v
+                try:
+                    validated_val = getattr(CitizenProfileStrict.model_validate({k: v}), k)
+                except ValidationError:
+                    continue
+                valid_new_fields[k] = validated_val
+                if k in existing and existing[k] is not None and existing[k] != validated_val:
+                    if not any(c.get("field") == k for c in contradictions):
+                        contradictions.append({
+                            "field": k,
+                            "previous_value": existing[k],
+                            "new_value": validated_val,
+                            "source_turn": "current_input",
+                            "reason": _format_contradiction_reason(k, existing[k], validated_val),
+                        })
+                merged[k] = validated_val
+            # Filter out model-reported contradictions whose new_value fails schema validation
+            filtered_contradictions: list[dict[str, Any]] = []
+            for c in contradictions:
+                c_field = c.get("field")
+                if c_field in allowed_fields and c.get("new_value") is not None:
+                    try:
+                        CitizenProfileStrict.model_validate({c_field: c["new_value"]})
+                    except ValidationError:
+                        continue
+                filtered_contradictions.append(c)
             sanitized_merged = _sanitize_extracted_profile(merged)
             missing = [f for f in CORE_PROFILE_FIELDS if sanitized_merged.get(f) is None]
             return {
                 "extracted_profile": sanitized_merged,
-                "contradictions": contradictions,
+                "contradictions": filtered_contradictions,
                 "missing_fields": missing,
                 "ai_mode": "gemini",
             }

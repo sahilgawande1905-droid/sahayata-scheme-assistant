@@ -123,10 +123,18 @@ export interface OfficeGroup {
 export interface ReadinessDagResponse {
   session_id: string;
   total_unique_docs: number;
+  remaining_docs?: number;
   critical_path_days: number;
   critical_path_doc_ids: string[];
   office_groups: OfficeGroup[];
-  dag_nodes: { doc_id: string; name: string; avg_wait_days: number; held: boolean }[];
+  dag_nodes: {
+    doc_id: string;
+    name: string;
+    avg_wait_days: number;
+    held: boolean;
+    status?: DocStatus;
+    required_by_schemes?: string[];
+  }[];
   dag_edges: { from: string; to: string }[];
   disclaimer: string;
 }
@@ -154,13 +162,31 @@ export interface ReadinessSessionResponse {
   disclaimer: string;
 }
 
+export interface ProfileSummary {
+  age?: number | null;
+  gender?: string | null;
+  occupation?: string | null;
+  state?: string | null;
+  residence_type?: string | null;
+}
+
 export interface SessionSummary {
   session_id: string;
   mode: AppMode;
   language: string;
   is_profile_confirmed: boolean;
+  profile_summary?: ProfileSummary | null;
+  conflict_count?: number;
+  eligible_count?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface IntakeMeta {
+  missing_fields?: string[];
+  follow_up_questions?: string[];
+  contradictions?: IntakeContradiction[];
+  ai_mode?: 'gemini' | 'fallback' | string;
 }
 
 export interface SessionDetailResponse {
@@ -172,6 +198,9 @@ export interface SessionDetailResponse {
   confirmed_profile: Partial<CitizenProfile> | null;
   is_profile_confirmed: boolean;
   evaluation_results: SchemeEvaluation[] | null;
+  intake_meta?: IntakeMeta | null;
+  risk_warnings?: RiskWarning[] | null;
+  already_held_doc_ids?: string[] | null;
   created_at: string;
   updated_at: string;
   disclaimer: string;
@@ -183,6 +212,7 @@ export interface PersonaResult {
   expected_statuses: Record<string, string>;
   actual_statuses: Record<string, string>;
   passed: boolean;
+  outcome_category?: string | null;
   notes: string;
 }
 
@@ -196,6 +226,9 @@ export interface BenchmarkResponse {
   eligibility_accuracy_pct: number;
   checklist_completeness_pct: number;
   uncertain_handling_rate_pct: number;
+  matched_checks?: number | null;
+  total_checks?: number | null;
+  benchmark_version?: string | null;
   persona_results: PersonaResult[];
   disclaimer: string;
 }

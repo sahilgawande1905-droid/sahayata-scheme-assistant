@@ -7,16 +7,25 @@ import { formatSampleProfileId } from '../utils/labels';
 type ScenarioOutcome = 'eligible' | 'near_miss' | 'incomplete' | 'conflict' | 'risk_flagged';
 
 function getScenarioOutcome(row: PersonaResult): ScenarioOutcome {
-  const desc = row.description.toLowerCase();
-  const statuses = Object.values(row.expected_statuses ?? row.actual_statuses);
-  if (desc.includes('flagged') || desc.includes('dormant') || desc.includes('mismatch')) {
-    return 'risk_flagged';
+  switch (row.outcome_category) {
+    case 'Eligible':
+      return 'eligible';
+    case 'Risk Flagged':
+      return 'risk_flagged';
+    case 'Conflict':
+      return 'conflict';
+    case 'Incomplete':
+      return 'incomplete';
+    case 'Near-Miss':
+      return 'near_miss';
+    default: {
+      const statuses = Object.values(row.expected_statuses ?? row.actual_statuses);
+      if (statuses.includes('CONFLICT')) return 'conflict';
+      if (statuses.includes('ELIGIBLE')) return 'eligible';
+      if (statuses.includes('INCOMPLETE')) return 'incomplete';
+      return 'near_miss';
+    }
   }
-  if (statuses.includes('CONFLICT')) return 'conflict';
-  if (statuses.includes('ELIGIBLE')) return 'eligible';
-  if (desc.includes('near-miss')) return 'near_miss';
-  if (statuses.includes('INCOMPLETE')) return 'incomplete';
-  return 'near_miss';
 }
 
 export const QualityScorecard: React.FC = () => {
@@ -62,10 +71,10 @@ export const QualityScorecard: React.FC = () => {
     data && data.persona_results.length > 0
       ? Object.keys(data.persona_results[0].expected_statuses ?? {}).length || 7
       : 7;
-  const totalChecks = totalCount * schemesPerProfile;
-  const matchedChecks = data
-    ? Math.round((data.eligibility_accuracy_pct / 100) * totalChecks)
-    : totalChecks;
+  const totalChecks = data?.total_checks ?? totalCount * schemesPerProfile;
+  const matchedChecks =
+    data?.matched_checks ??
+    (data ? Math.round((data.eligibility_accuracy_pct / 100) * totalChecks) : totalChecks);
 
   const outcomePill = (outcome: ScenarioOutcome) => {
     switch (outcome) {

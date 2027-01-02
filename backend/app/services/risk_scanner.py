@@ -5,6 +5,38 @@ from typing import Any
 from app.db.database import get_connection
 
 
+_CERT_LABELS: dict[str, str] = {
+    "DOC_INCOME_CERT": "Income Certificate",
+    "DOC_CASTE_CERT": "Caste Certificate",
+    "DOC_DOMICILE": "Domicile Certificate",
+    "DOC_BPL_CARD": "BPL Ration Card",
+    "DOC_BONAFIDE": "Bonafide Student Certificate",
+    "DOC_LAND_RECORD": "Land Ownership Record",
+    "DOC_LAND_OR_HOUSING_DECL": "No-Pucca-House Declaration",
+    "DOC_MCP_CARD": "Mother & Child Protection Card",
+}
+
+
+def _resolve_cert_names(
+    cert_ids: list[str],
+    conn: sqlite3.Connection | None = None,
+) -> list[str]:
+    db_names: dict[str, str] = {}
+    if conn is not None and cert_ids:
+        placeholders = ",".join("?" for _ in cert_ids)
+        rows = conn.execute(
+            f"SELECT doc_id, name FROM documents_dag WHERE doc_id IN ({placeholders})",
+            cert_ids,
+        ).fetchall()
+        db_names = {r["doc_id"]: r["name"] for r in rows}
+    return [
+        db_names.get(cid)
+        or _CERT_LABELS.get(cid)
+        or cid.replace("DOC_", "").replace("_", " ").title()
+        for cid in cert_ids
+    ]
+
+
 def _resolve_application_record(
     profile: dict[str, Any],
     conn: sqlite3.Connection | None = None,
@@ -69,11 +101,18 @@ def scan_submission_risks(
 
     expired_certs = resolved.get("expired_certificates") or []
     income_cert_days = resolved.get("income_cert_days_old")
-    if expired_certs or (isinstance(income_cert_days, (int, float)) and income_cert_days > 365):
+    if expired_certs:
+        cert_names = _resolve_cert_names(list(expired_certs), conn=conn)
         risks.append({
             "risk_code": "EXPIRED_CERTIFICATE",
             "severity": "MEDIUM",
-            "message": "One or more validity-limited certificates (e.g., Income Certificate > 365 days) are expired and must be renewed.",
+            "message": f"Validity-limited certificate(s) expired ({', '.join(cert_names)}) and must be renewed before submission.",
+        })
+    elif isinstance(income_cert_days, (int, float)) and income_cert_days > 365:
+        risks.append({
+            "risk_code": "EXPIRED_CERTIFICATE",
+            "severity": "MEDIUM",
+            "message": "Annual Family Income Certificate is older than 365 days and must be renewed before submission.",
         })
 
     if resolved.get("name_dob_mismatch") is True:

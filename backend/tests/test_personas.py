@@ -16,11 +16,14 @@ from app.services.rule_evaluator import evaluate_profile
 @pytest.fixture(scope="module")
 def db_conn(tmp_path_factory):
     db_file = tmp_path_factory.mktemp("data") / "test_gw2.db"
+    orig_env = os.environ.get("GW2_DB_PATH")
     os.environ["GW2_DB_PATH"] = str(db_file)
     # Re-point config.DB_PATH for API tests
     import app.core.config as cfg
     import app.db.database as db_mod
 
+    orig_cfg_path = cfg.DB_PATH
+    orig_db_path = db_mod.DB_PATH
     cfg.DB_PATH = Path(db_file)
     db_mod.DB_PATH = Path(db_file)
 
@@ -28,6 +31,12 @@ def db_conn(tmp_path_factory):
     seed_database(conn)
     yield conn
     conn.close()
+    cfg.DB_PATH = orig_cfg_path
+    db_mod.DB_PATH = orig_db_path
+    if orig_env is None:
+        os.environ.pop("GW2_DB_PATH", None)
+    else:
+        os.environ["GW2_DB_PATH"] = orig_env
 
 
 @pytest.fixture(scope="module")
@@ -100,9 +109,11 @@ def test_intake_extract_stub_and_evaluate_flow(client):
     assert intake_data["requires_confirmation"] is True
     assert intake_data["disclaimer"] == MANDATORY_DISCLAIMER
     session_id = intake_data["session_id"]
+    token = intake_resp.headers["X-Session-Token"]
 
     eval_resp = client.post(
         "/api/evaluate",
+        headers={"X-Session-Token": token},
         json={
             "session_id": session_id,
             "confirmed": True,
