@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RiskWarning, SchemeEvaluation } from '../types/api';
 import {
@@ -12,6 +12,7 @@ import {
 interface Step3SchemeMatchesProps {
   evaluations: SchemeEvaluation[];
   riskWarnings: RiskWarning[];
+  initialSelectedSchemeIds?: string[];
   onBackToDetails: () => void;
   onOpenChecklist: (schemeIds: string[]) => void;
   loadingDag: boolean;
@@ -21,6 +22,7 @@ interface Step3SchemeMatchesProps {
 export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
   evaluations,
   riskWarnings,
+  initialSelectedSchemeIds,
   onBackToDetails,
   onOpenChecklist,
   loadingDag,
@@ -34,9 +36,31 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
   const incomplete = evaluations.filter((e) => e.status === 'INCOMPLETE');
   const conflict = evaluations.filter((e) => e.status === 'CONFLICT');
 
-  const checklistTargets = eligible.length > 0 ? eligible : incomplete;
-  const checklistSchemeIds = checklistTargets.map((s) => s.scheme_id);
+  const eligibleIds = eligible.map((s) => s.scheme_id);
+  const incompleteIds = incomplete.map((s) => s.scheme_id);
+  const selectableSet = useMemo(
+    () => new Set([...eligibleIds, ...incompleteIds]),
+    [eligibleIds.join(','), incompleteIds.join(',')]
+  );
+  const defaultTargets = eligibleIds.length > 0 ? eligibleIds : incompleteIds;
+  const defaultSignature = `${eligibleIds.join(',')}|${incompleteIds.join(',')}`;
   const usingIncompleteFallback = eligible.length === 0 && incomplete.length > 0;
+
+  const [selectedSchemeIds, setSelectedSchemeIds] = useState<string[]>(() => {
+    const validInitial = (initialSelectedSchemeIds ?? []).filter((id) => selectableSet.has(id));
+    return validInitial.length > 0 ? validInitial : defaultTargets;
+  });
+
+  useEffect(() => {
+    const validInitial = (initialSelectedSchemeIds ?? []).filter((id) => selectableSet.has(id));
+    setSelectedSchemeIds(validInitial.length > 0 ? validInitial : defaultTargets);
+  }, [defaultSignature]);
+
+  const toggleSchemeSelection = (schemeId: string) => {
+    setSelectedSchemeIds((prev) =>
+      prev.includes(schemeId) ? prev.filter((id) => id !== schemeId) : [...prev, schemeId]
+    );
+  };
 
   const toggleWhy = (id: string) =>
     setExpandedWhy((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -61,12 +85,12 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
   };
 
   const renderDiscretionaryCallout = (item: SchemeEvaluation) => {
+    if (!item.discretionary || item.status === 'INELIGIBLE') return null;
+
     const discretionaryTexts =
       item.discretionary_flags && item.discretionary_flags.length > 0
         ? item.discretionary_flags
         : item.citations.filter((c) => c.discretionary).map((c) => c.rule_text);
-
-    if (!item.discretionary && discretionaryTexts.length === 0) return null;
 
     return (
       <div className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border flex items-start gap-sm">
@@ -246,6 +270,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
           <h2 className="font-headline text-headline-md text-on-surface">{t('mayQualify')}</h2>
           <div className="grid grid-cols-1 gap-md">
             {eligible.map((item) => {
+              const checked = selectedSchemeIds.includes(item.scheme_id);
               return (
                 <article
                   key={item.scheme_id}
@@ -263,9 +288,21 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                         {formatPlainLanguageText(item.plain_language_summary, i18n.language)}
                       </p>
                     </div>
-                    <span className="px-md py-xs rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm">
-                      {t('mayQualify')}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-sm">
+                      <label className="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-surface-subtle border border-outline-subtle cursor-pointer font-label text-label-sm text-on-surface">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSchemeSelection(item.scheme_id)}
+                          aria-label={t('includeInChecklistAria', { scheme: item.scheme_name })}
+                          className="w-4 h-4 rounded-sm border-outline text-primary focus:ring-primary"
+                        />
+                        <span>{t('includeInChecklist')}</span>
+                      </label>
+                      <span className="px-md py-xs rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm">
+                        {t('mayQualify')}
+                      </span>
+                    </div>
                   </div>
                   {renderDiscretionaryCallout(item)}
                   {renderCitationsBlock(item)}
@@ -288,18 +325,28 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
       <div className="pt-sm flex flex-col items-end gap-xs">
         <button
           type="button"
-          disabled={loadingDag || checklistSchemeIds.length === 0}
-          onClick={() => onOpenChecklist(checklistSchemeIds)}
+          disabled={loadingDag || selectedSchemeIds.length === 0}
+          onClick={() => onOpenChecklist(selectedSchemeIds)}
           className="inline-flex items-center justify-center gap-sm px-xl py-md rounded-md bg-primary text-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-150"
         >
           <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
             checklist
           </span>
-          <span>{loadingDag ? t('planningBtn') : t('viewChecklistBtn')}</span>
+          <span>
+            {loadingDag
+              ? t('planningBtn')
+              : selectedSchemeIds.length > 0
+                ? t('viewChecklistBtnCount', { count: selectedSchemeIds.length })
+                : t('viewChecklistBtn')}
+          </span>
         </button>
-        {checklistSchemeIds.length === 0 ? (
+        {eligible.length === 0 && incomplete.length === 0 ? (
           <p className="font-body text-body-sm text-on-surface-subtle text-right">
             {t('noChecklistSchemesNote')}
+          </p>
+        ) : selectedSchemeIds.length === 0 ? (
+          <p className="font-body text-body-sm text-on-surface-subtle text-right">
+            {t('selectAtLeastOneSchemeNote')}
           </p>
         ) : (
           usingIncompleteFallback && (
@@ -317,6 +364,7 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
             const readableMissing = item.missing_fields
               .map((f) => getFieldLabel(f, i18n.language))
               .join(', ');
+            const checked = selectedSchemeIds.includes(item.scheme_id);
             return (
               <article
                 key={item.scheme_id}
@@ -325,9 +373,21 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                 <div className="flex flex-col gap-md">
                   <div className="flex flex-wrap items-center justify-between gap-sm">
                     {renderJurisdictionAndDate(item)}
-                    <span className="px-md py-xs rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm">
-                      {t('needMoreInfo')}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-sm">
+                      <label className="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-surface-subtle border border-outline-subtle cursor-pointer font-label text-label-sm text-on-surface">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSchemeSelection(item.scheme_id)}
+                          aria-label={t('includeInChecklistAria', { scheme: item.scheme_name })}
+                          className="w-4 h-4 rounded-sm border-outline text-primary focus:ring-primary"
+                        />
+                        <span>{t('includeInChecklist')}</span>
+                      </label>
+                      <span className="px-md py-xs rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm">
+                        {t('needMoreInfo')}
+                      </span>
+                    </div>
                   </div>
                   <h3 className="font-title text-title-lg text-on-surface">{item.scheme_name}</h3>
                   <div className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border font-body text-body-md">
@@ -444,7 +504,6 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
                     <div>{formatPlainLanguageText(item.plain_language_summary, i18n.language)}</div>
                   )}
                 </div>
-                {renderDiscretionaryCallout(item)}
                 {renderCitationsBlock(item)}
               </article>
             ))}

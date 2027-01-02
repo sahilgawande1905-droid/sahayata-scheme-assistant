@@ -183,10 +183,44 @@ export function getOutcomeLabel(outcome: string, lang?: string): string {
   return OUTCOME_LABELS[outcome]?.[code] ?? outcome;
 }
 
+function formatInrAmount(numStr: string): string {
+  const cleaned = numStr.replace(/,/g, '');
+  const n = Number.parseFloat(cleaned);
+  return Number.isFinite(n) ? `₹${n.toLocaleString('en-IN')}` : numStr;
+}
+
+function attachPercentToAttendanceClause(clause: string): string {
+  return clause.replace(
+    /\b(is|minimum|limit|below|above)\s+(\d+(?:\.\d+)?)\b(?!%)/gi,
+    '$1 $2%'
+  );
+}
+
 /** Replace raw backend field keys and Python literals in explanatory text with plain language. */
 export function formatPlainLanguageText(text: string, lang?: string): string {
   const code = normalizeLang(lang);
   let out = text;
+
+  // Strip double punctuation like `.;` or `..`
+  out = out.replace(/\.+\s*;/g, ';').replace(/\.{2,}/g, '.');
+
+  // Replace `INR 123456.50` cleanly before key translation
+  out = out.replace(/\bINR\s+(\d[\d,]*(?:\.\d+)?)\b/gi, (_m, num: string) =>
+    formatInrAmount(num)
+  );
+
+  // Format currency amounts inside annual_income_inr clauses without breaking decimals
+  out = out.replace(
+    /\bannual_income_inr\b([^.;]*)/g,
+    (_m, rest: string) =>
+      `annual_income_inr${rest.replace(/\b\d[\d,]*(?:\.\d+)?\b/g, (numStr) => formatInrAmount(numStr))}`
+  );
+
+  // Attach `%` only to threshold/value numbers inside attendance_pct clauses (never generic deltas after `by`)
+  out = out.replace(
+    /\battendance_pct\b([^.;]*)/g,
+    (_m, rest: string) => `attendance_pct${attachPercentToAttendanceClause(rest)}`
+  );
 
   // Replace quoted or unquoted `field=value` pairs (e.g. 'is_pregnant_or_lactating=True')
   out = out.replace(
@@ -246,13 +280,13 @@ export function formatGapSummary(gapSummary: string, field: string, lang?: strin
     formatted = formatted.split(field).join(getFieldLabel(field, lang));
   }
   if (field === 'annual_income_inr') {
-    formatted = formatted.replace(/\b(\d+)\b/g, (numStr) => {
-      const n = Number.parseInt(numStr, 10);
-      return Number.isFinite(n) ? `₹${n.toLocaleString('en-IN')}` : numStr;
+    formatted = formatted.replace(/(₹\s*)?\b\d[\d,]*(?:\.\d+)?\b/g, (match, prefix?: string) => {
+      if (prefix) return match;
+      return formatInrAmount(match);
     });
   }
   if (field === 'attendance_pct') {
-    formatted = formatted.replace(/\b(\d+(?:\.\d+)?)\b(?!%)/g, '$1%');
+    formatted = attachPercentToAttendanceClause(formatted);
   }
   return formatted;
 }

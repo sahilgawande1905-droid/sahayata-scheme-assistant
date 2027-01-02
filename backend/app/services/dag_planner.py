@@ -238,7 +238,7 @@ def build_readiness_dag(
                     "avg_wait_days": doc_catalog[d_id]["avg_wait_days"],
                     "fees_inr": doc_catalog[d_id]["fees_inr"],
                     "prerequisites": doc_catalog[d_id]["prerequisites"],
-                    "status": status_map.get(d_id, "PENDING"),
+                    "status": "OBTAINED" if d_id in held_set else status_map.get(d_id, "PENDING"),
                     "required_by_schemes": sorted(doc_to_schemes[d_id]),
                 }
                 for d_id in phase_doc_ids
@@ -253,7 +253,7 @@ def build_readiness_dag(
             "name": doc_catalog[d_id]["name"],
             "avg_wait_days": doc_catalog[d_id]["avg_wait_days"],
             "held": d_id in held_set,
-            "status": status_map.get(d_id, "PENDING"),
+            "status": "OBTAINED" if d_id in held_set else status_map.get(d_id, "PENDING"),
             "required_by_schemes": sorted(doc_to_schemes[d_id]),
         }
         for d_id in topo_order

@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getBenchmark, runBenchmark } from '../api/client';
+import { ApiError, getBenchmark, runBenchmark } from '../api/client';
 import type { BenchmarkResponse, PersonaResult } from '../types/api';
 import { formatSampleProfileId } from '../utils/labels';
 
 type ScenarioOutcome = 'eligible' | 'near_miss' | 'incomplete' | 'conflict' | 'risk_flagged';
+
+interface QualityScorecardProps {
+  onAuthExpired?: () => void;
+}
 
 function getScenarioOutcome(row: PersonaResult): ScenarioOutcome {
   switch (row.outcome_category) {
@@ -28,7 +32,7 @@ function getScenarioOutcome(row: PersonaResult): ScenarioOutcome {
   }
 }
 
-export const QualityScorecard: React.FC = () => {
+export const QualityScorecard: React.FC<QualityScorecardProps> = ({ onAuthExpired }) => {
   const { t, i18n } = useTranslation();
   const [data, setData] = useState<BenchmarkResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -42,7 +46,12 @@ export const QualityScorecard: React.FC = () => {
         const res = await getBenchmark(false);
         if (!cancelled) setData(res);
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load benchmark');
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          onAuthExpired?.();
+          return;
+        }
+        setError(err instanceof Error ? err.message : 'Failed to load benchmark');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -60,6 +69,10 @@ export const QualityScorecard: React.FC = () => {
       const res = await runBenchmark();
       setData(res);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthExpired?.();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed to run benchmark');
     } finally {
       setLoading(false);
@@ -191,8 +204,11 @@ export const QualityScorecard: React.FC = () => {
                   <th className="px-lg py-md font-label text-label-md text-on-surface">
                     {t('whatCheckedCol')}
                   </th>
-                  <th className="px-lg py-md font-label text-label-md text-on-surface">
-                    {t('statusCol')}
+                  <th className="px-lg py-md font-label text-label-md text-on-surface whitespace-nowrap">
+                    {t('expectedOutcomeCol')}
+                  </th>
+                  <th className="px-lg py-md font-label text-label-md text-on-surface whitespace-nowrap">
+                    {t('auditResultCol')}
                   </th>
                 </tr>
               </thead>
@@ -201,27 +217,34 @@ export const QualityScorecard: React.FC = () => {
                   const outcome = outcomePill(getScenarioOutcome(row));
                   return (
                     <tr key={row.persona_id}>
-                      <td className="px-lg py-md text-on-surface font-label text-label-md whitespace-nowrap">
+                      <td className="px-lg py-md text-on-surface font-label text-label-md whitespace-nowrap align-top">
                         {formatSampleProfileId(row.persona_id, i18n.language)}
                       </td>
-                      <td className="px-lg py-md text-on-surface-subtle">{row.description}</td>
-                      <td className="px-lg py-md">
-                        <div className="flex flex-wrap items-center gap-xs">
-                          <span
-                            className={`px-sm py-0.5 rounded-full border font-label text-label-sm whitespace-nowrap ${outcome.cls}`}
-                          >
-                            {outcome.label}
-                          </span>
-                          <span
-                            className={
-                              row.passed
-                                ? 'px-sm py-0.5 rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm whitespace-nowrap'
-                                : 'px-sm py-0.5 rounded-full bg-coral-surface text-on-coral-surface border border-coral-border font-label text-label-sm whitespace-nowrap'
-                            }
-                          >
-                            {row.passed ? t('verifiedLabel') : t('needsReviewLabel')}
-                          </span>
-                        </div>
+                      <td className="px-lg py-md text-on-surface-subtle align-top">
+                        <div>{row.description}</div>
+                        {!row.passed && row.notes && (
+                          <div className="mt-xs p-sm rounded-sm bg-coral-surface text-on-coral-surface border border-coral-border font-body text-body-sm">
+                            {row.notes}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-lg py-md align-top whitespace-nowrap">
+                        <span
+                          className={`inline-flex px-sm py-0.5 rounded-full border font-label text-label-sm ${outcome.cls}`}
+                        >
+                          {outcome.label}
+                        </span>
+                      </td>
+                      <td className="px-lg py-md align-top whitespace-nowrap">
+                        <span
+                          className={
+                            row.passed
+                              ? 'inline-flex px-sm py-0.5 rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm'
+                              : 'inline-flex px-sm py-0.5 rounded-full bg-coral-surface text-on-coral-surface border border-coral-border font-label text-label-sm'
+                          }
+                        >
+                          {row.passed ? t('auditPassLabel') : t('auditFailLabel')}
+                        </span>
                       </td>
                     </tr>
                   );

@@ -282,7 +282,7 @@ def test_readiness_refresh_preserves_is_completed(client):
     )
     assert r_dag2.status_code == 200
 
-    r_get = client.get(f"/api/readiness/{sid}")
+    r_get = client.get(f"/api/readiness/{sid}", headers={"X-Session-Token": token})
     assert r_get.status_code == 200
     docs_by_id = {d["doc_id"]: d for d in r_get.json()["documents"]}
     assert docs_by_id["DOC_INCOME_CERT"]["is_completed"] is True

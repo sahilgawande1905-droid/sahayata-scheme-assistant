@@ -134,7 +134,7 @@ DOCUMENTS_SEED = [
     },
 ]
 
-SOURCE_LABEL = "Synthetic rule snapshot modeled on myScheme guidelines - not live feed"
+SOURCE_LABEL = "Modeled on public myScheme eligibility guidelines (local rule snapshot)"
 
 SCHEMES_SEED = [
     {

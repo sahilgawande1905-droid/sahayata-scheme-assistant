@@ -48,7 +48,8 @@ app.add_middleware(
     ],
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type", "Authorization", "X-Session-Token", "Accept"],
+    expose_headers=["X-Session-Token"],
 )
 
 app.include_router(gw2_router)

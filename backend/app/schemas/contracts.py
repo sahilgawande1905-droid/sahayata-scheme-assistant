@@ -72,6 +72,7 @@ class EvaluateRequest(BaseModel):
     scheme_ids: list[IdentifierStr] | None = Field(default=None, max_length=25)
     language: LanguageLiteral = "en"
     mode: Literal["citizen", "csc_operator"] = "citizen"
+    operator_override: StrictBool = False
 
     model_config = ConfigDict(extra="forbid")
 
@@ -100,6 +101,14 @@ class NearMissGapOut(BaseModel):
     clause_id: str
 
 
+class FailedClauseOut(BaseModel):
+    field: str
+    operator: str
+    actual: Any
+    expected: Any
+    is_mutable: bool
+
+
 class SchemeEvaluationOut(BaseModel):
     scheme_id: str
     scheme_name: str
@@ -111,6 +120,7 @@ class SchemeEvaluationOut(BaseModel):
     missing_fields: list[str]
     conflicts: list[ConflictOut]
     near_miss_gaps: list[NearMissGapOut] = Field(default_factory=list)
+    failed_clauses: list[FailedClauseOut] = Field(default_factory=list)
     plain_language_summary: str
 
 
@@ -207,6 +217,41 @@ class ReadinessUpdateResponse(BaseModel):
     status: Literal["PENDING", "IN_PROGRESS", "OBTAINED", "BLOCKED"]
     is_completed: bool
     updated_at: str
+    completed_docs: int = 0
+    total_docs: int = 0
+    completion_pct: float = 0.0
+    remaining_docs: int = 0
+    critical_path_days: int = 0
+    already_held_doc_ids: list[str] = Field(default_factory=list)
+    disclaimer: str = MANDATORY_DISCLAIMER
+
+
+class DraftSessionUpdateRequest(BaseModel):
+    extracted_profile: CitizenProfileStrict | None = None
+    contradictions: list[dict[str, Any]] | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class OperatorLoginRequest(BaseModel):
+    operator_id: str = Field(..., max_length=128)
+    passcode: str = Field(..., max_length=256)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class OperatorLoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    operator_id: str
+    role: str = "csc_operator"
+    expires_in: int
+    disclaimer: str = MANDATORY_DISCLAIMER
+
+
+class OperatorMeResponse(BaseModel):
+    operator_id: str
+    role: str
     disclaimer: str = MANDATORY_DISCLAIMER
 
 

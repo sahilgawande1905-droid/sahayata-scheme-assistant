@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.auth import create_operator_token
 from app.core.config import MANDATORY_DISCLAIMER
 from app.db.database import init_db
 from app.db.seed import seed_database
@@ -432,7 +433,7 @@ def test_readiness_stale_row_cleanup_and_all_held_returns_200(client):
     assert d2["critical_path_doc_ids"] == []
 
     # GET /api/readiness must return 200 (not 404) and zero stale IGNWPS docs
-    g = client.get(f"/api/readiness/{sid}")
+    g = client.get(f"/api/readiness/{sid}", headers={"X-Session-Token": tok})
     assert g.status_code == 200
     tracked_ids = {d["doc_id"] for d in g.json()["documents"]}
     assert tracked_ids == set(pm_kisan_docs)
@@ -510,12 +511,16 @@ def test_evaluate_requires_token_on_draft_and_extract_cannot_unconfirm(client, m
     )
     assert r_in_unauth.status_code == 403
 
-    detail = client.get("/api/sessions/sess_lock_guard").json()
+    detail = client.get(
+        "/api/sessions/sess_lock_guard",
+        headers={"X-Session-Token": tok},
+    ).json()
     assert detail["is_profile_confirmed"] is True
 
 
 def test_eval_benchmark_auto_invalidates_on_version_mismatch(client, isolated_db):
-    r1 = client.get("/api/eval/benchmark?run=false")
+    op_headers = {"Authorization": f"Bearer {create_operator_token('CSC-MH-01')}"}
+    r1 = client.get("/api/eval/benchmark?run=false", headers=op_headers)
     assert r1.status_code == 200
     d1 = r1.json()
     assert d1["benchmark_version"]
@@ -530,7 +535,7 @@ def test_eval_benchmark_auto_invalidates_on_version_mismatch(client, isolated_db
     )
     isolated_db.commit()
 
-    r2 = client.get("/api/eval/benchmark?run=false")
+    r2 = client.get("/api/eval/benchmark?run=false", headers=op_headers)
     assert r2.status_code == 200
     d2 = r2.json()
     assert d2["run_id"] != d1["run_id"]
@@ -568,14 +573,18 @@ def test_sessions_summary_and_persisted_metadata(client, monkeypatch):
     )
     assert r_eval.status_code == 200
 
-    listed = client.get("/api/sessions?limit=10").json()["sessions"]
+    op_headers = {"Authorization": f"Bearer {create_operator_token('CSC-MH-01')}"}
+    listed = client.get("/api/sessions?limit=10", headers=op_headers).json()["sessions"]
     item = next(s for s in listed if s["session_id"] == "sess_meta_persist")
     assert item["profile_summary"]["age"] == 62
     assert item["profile_summary"]["state"] == "Maharashtra"
     assert item["eligible_count"] >= 2
     assert item["conflict_count"] == 0
 
-    detail = client.get("/api/sessions/sess_meta_persist").json()
+    detail = client.get(
+        "/api/sessions/sess_meta_persist",
+        headers={"X-Session-Token": tok},
+    ).json()
     assert detail["intake_meta"] is not None
     assert "missing_fields" in detail["intake_meta"]
     assert len(detail["risk_warnings"]) == 1
@@ -609,3 +618,223 @@ def test_float_gap_rounding_and_dynamic_expired_cert_message(isolated_db):
     assert "Caste / Category Certificate" in risks[0]["message"]
     assert "Domicile / Residence Certificate" in risks[0]["message"]
     assert "Income Certificate > 365 days" not in risks[0]["message"]
+
+
+def test_ineligible_suppresses_discretionary_clean_copy_and_failed_clauses(isolated_db):
+    # 62-year-old male farmer: ineligible for STATE_POST_MATRIC_SCHOLARSHIP (discretionary rule in DB),
+    # YUVA_SKILL_STIPEND (discretionary rule in DB), and PMMVY (gender=male)
+    profile = {
+        "age": 62,
+        "gender": "male",
+        "state": "Karnataka",
+        "occupation": "farmer",
+        "annual_income_inr": 350000,
+        "social_category": "GENERAL",
+        "attendance_pct": 60,
+        "skill_center_enrolled": False,
+        "is_pregnant_or_lactating": False,
+    }
+    evals = {e["scheme_id"]: e for e in evaluate_profile(isolated_db, profile)}
+
+    spms = evals["STATE_POST_MATRIC_SCHOLARSHIP"]
+    assert spms["status"] == "INELIGIBLE"
+    assert spms["discretionary"] is False
+    assert ".;" not in spms["plain_language_summary"]
+    assert "'" not in spms["plain_language_summary"]
+    spms_failed = {fc["field"]: fc for fc in spms["failed_clauses"]}
+    assert spms_failed["age"]["is_mutable"] is False
+    assert spms_failed["age"]["operator"] == "between"
+    assert spms_failed["age"]["actual"] == 62
+    assert spms_failed["age"]["expected"] == [16, 30]
+    assert spms_failed["state"]["is_mutable"] is True
+    assert spms_failed["annual_income_inr"]["is_mutable"] is True
+
+    pmmvy = evals["PMMVY"]
+    assert pmmvy["status"] == "INELIGIBLE"
+    assert pmmvy["discretionary"] is False
+    assert "gender is male, expected female" in pmmvy["plain_language_summary"]
+    assert ".;" not in pmmvy["plain_language_summary"]
+    pmmvy_failed = {fc["field"]: fc for fc in pmmvy["failed_clauses"]}
+    assert pmmvy_failed["gender"]["is_mutable"] is False
+
+    # Confirm discretionary remains True when scheme is ELIGIBLE
+    pmay_elig = evaluate_profile(
+        isolated_db,
+        {
+            "residence_type": "rural",
+            "owns_pucca_house": False,
+            "annual_income_inr": 90000,
+            "gram_sabha_priority": True,
+        },
+        scheme_ids=["PMAY_G"],
+    )[0]
+    assert pmay_elig["status"] == "ELIGIBLE"
+    assert pmay_elig["discretionary"] is True
+    assert pmay_elig["failed_clauses"] == []
+
+
+def test_readiness_dag_syncs_already_held_and_resets_removed_docs(client):
+    sid = "sess_held_sync"
+    r1 = client.post(
+        "/api/readiness/dag",
+        json={
+            "session_id": sid,
+            "scheme_ids": ["IGNWPS"],
+            "already_held_doc_ids": ["DOC_AADHAAR", "DOC_INCOME_CERT"],
+        },
+    )
+    assert r1.status_code == 200
+    tok = r1.headers["X-Session-Token"]
+
+    g1 = client.get(f"/api/readiness/{sid}", headers={"X-Session-Token": tok})
+    assert g1.status_code == 200
+    d1 = g1.json()
+    docs1 = {d["doc_id"]: d for d in d1["documents"]}
+    assert docs1["DOC_AADHAAR"]["status"] == "OBTAINED"
+    assert docs1["DOC_AADHAAR"]["is_completed"] is True
+    assert docs1["DOC_INCOME_CERT"]["status"] == "OBTAINED"
+    assert docs1["DOC_INCOME_CERT"]["is_completed"] is True
+    assert docs1["DOC_WIDOW_CERT"]["status"] == "PENDING"
+    assert d1["completed_docs"] == 2
+    assert d1["completion_pct"] > 0
+
+    # Mark DOC_BANK_SEED as IN_PROGRESS so we verify non-held statuses are preserved
+    r_prog = client.patch(
+        f"/api/readiness/{sid}/DOC_BANK_SEED",
+        headers={"X-Session-Token": tok},
+        json={"is_completed": False, "status": "IN_PROGRESS"},
+    )
+    assert r_prog.status_code == 200
+
+    # Remove DOC_INCOME_CERT from already_held_doc_ids -> must reset to PENDING, keeping DOC_AADHAAR OBTAINED & DOC_BANK_SEED IN_PROGRESS
+    r2 = client.post(
+        "/api/readiness/dag",
+        headers={"X-Session-Token": tok},
+        json={
+            "session_id": sid,
+            "scheme_ids": ["IGNWPS"],
+            "already_held_doc_ids": ["DOC_AADHAAR"],
+        },
+    )
+    assert r2.status_code == 200
+
+    g2 = client.get(f"/api/readiness/{sid}", headers={"X-Session-Token": tok})
+    assert g2.status_code == 200
+    docs2 = {d["doc_id"]: d for d in g2.json()["documents"]}
+    assert docs2["DOC_AADHAAR"]["status"] == "OBTAINED"
+    assert docs2["DOC_AADHAAR"]["is_completed"] is True
+    assert docs2["DOC_INCOME_CERT"]["status"] == "PENDING"
+    assert docs2["DOC_INCOME_CERT"]["is_completed"] is False
+    assert docs2["DOC_BANK_SEED"]["status"] == "IN_PROGRESS"
+
+
+def test_patch_readiness_syncs_held_ids_and_recalculates_dag_metrics(client):
+    sid = "sess_patch_recalc"
+    # IGNWPS + IGNOAPS critical path without docs held: DOC_AADHAAR(0) -> DOC_INCOME_CERT(7) -> DOC_BPL_CARD(12) = 19 days
+    r_dag = client.post(
+        "/api/readiness/dag",
+        json={"session_id": sid, "scheme_ids": ["IGNWPS", "IGNOAPS"], "already_held_doc_ids": []},
+    )
+    assert r_dag.status_code == 200
+    tok = r_dag.headers["X-Session-Token"]
+    init_data = r_dag.json()
+    init_total = init_data["total_unique_docs"]
+    assert init_data["critical_path_days"] == 19
+    assert init_data["remaining_docs"] == init_total
+
+    # Mark DOC_BPL_CARD (12 days on critical path) as OBTAINED
+    r_patch = client.patch(
+        f"/api/readiness/{sid}/DOC_BPL_CARD",
+        headers={"X-Session-Token": tok},
+        json={"is_completed": True, "status": "OBTAINED"},
+    )
+    assert r_patch.status_code == 200
+    p1 = r_patch.json()
+    assert p1["status"] == "OBTAINED"
+    assert p1["is_completed"] is True
+    assert p1["completed_docs"] == 1
+    assert p1["total_docs"] == init_total
+    assert p1["remaining_docs"] == init_total - 1
+    assert p1["critical_path_days"] < 19
+    assert "DOC_BPL_CARD" in p1["already_held_doc_ids"]
+
+    detail1 = client.get(f"/api/sessions/{sid}", headers={"X-Session-Token": tok}).json()
+    assert "DOC_BPL_CARD" in detail1["already_held_doc_ids"]
+
+    # Revert DOC_BPL_CARD back to BLOCKED -> removes from already_held_doc_ids and restores critical path
+    r_patch2 = client.patch(
+        f"/api/readiness/{sid}/DOC_BPL_CARD",
+        headers={"X-Session-Token": tok},
+        json={"is_completed": False, "status": "BLOCKED"},
+    )
+    assert r_patch2.status_code == 200
+    p2 = r_patch2.json()
+    assert p2["status"] == "BLOCKED"
+    assert p2["is_completed"] is False
+    assert p2["completed_docs"] == 0
+    assert p2["remaining_docs"] == init_total
+    assert p2["critical_path_days"] == 19
+    assert "DOC_BPL_CARD" not in p2["already_held_doc_ids"]
+
+
+def test_patch_session_draft_persists_contradiction_dismissal(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    sid = "sess_draft_contra_persist"
+
+    r1 = client.post(
+        "/api/intake/extract",
+        json={"session_id": sid, "raw_text": "I am 62 years old earning 45000 a year."},
+    )
+    assert r1.status_code == 200
+    tok = r1.headers["X-Session-Token"]
+
+    r2 = client.post(
+        "/api/intake/extract",
+        headers={"X-Session-Token": tok},
+        json={
+            "session_id": sid,
+            "raw_text": "I am 62 years old earning 250000 a year.",
+            "existing_profile": r1.json()["extracted_profile"],
+        },
+    )
+    assert r2.status_code == 200
+    assert len(r2.json()["contradictions"]) == 1
+
+    # Unauthorized draft patch must be rejected
+    r_unauth = client.patch(
+        f"/api/sessions/{sid}/draft",
+        json={"extracted_profile": {"annual_income_inr": 45000}, "contradictions": []},
+    )
+    assert r_unauth.status_code == 403
+
+    # Dismiss contradiction with valid token
+    updated_prof = dict(r2.json()["extracted_profile"])
+    updated_prof["annual_income_inr"] = 45000
+    r_patch = client.patch(
+        f"/api/sessions/{sid}/draft",
+        headers={"X-Session-Token": tok},
+        json={"extracted_profile": updated_prof, "contradictions": []},
+    )
+    assert r_patch.status_code == 200
+    assert r_patch.json()["extracted_profile"]["annual_income_inr"] == 45000
+    assert r_patch.json()["intake_meta"]["contradictions"] == []
+
+    # Simulate F5 refresh: GET /api/sessions/{sid} must reflect dismissed contradiction
+    detail = client.get(f"/api/sessions/{sid}", headers={"X-Session-Token": tok}).json()
+    assert detail["extracted_profile"]["annual_income_inr"] == 45000
+    assert detail["intake_meta"]["contradictions"] == []
+
+    # Once confirmed via /api/evaluate, draft patching must return 409
+    r_eval = client.post(
+        "/api/evaluate",
+        headers={"X-Session-Token": tok},
+        json={"session_id": sid, "confirmed": True, "confirmed_profile": updated_prof},
+    )
+    assert r_eval.status_code == 200
+
+    r_after_confirm = client.patch(
+        f"/api/sessions/{sid}/draft",
+        headers={"X-Session-Token": tok},
+        json={"contradictions": []},
+    )
+    assert r_after_confirm.status_code == 409

@@ -75,6 +75,14 @@ export interface NearMissGap {
   clause_id: string;
 }
 
+export interface FailedClause {
+  field: string;
+  operator: string;
+  actual: unknown;
+  expected: unknown;
+  is_mutable: boolean;
+}
+
 export interface SchemeEvaluation {
   scheme_id: string;
   scheme_name: string;
@@ -87,7 +95,53 @@ export interface SchemeEvaluation {
   missing_fields: string[];
   conflicts: ConflictItem[];
   near_miss_gaps: NearMissGap[];
+  failed_clauses?: FailedClause[];
   plain_language_summary: string;
+}
+
+export interface EvaluateRequest {
+  session_id: string;
+  confirmed: boolean;
+  confirmed_profile: Partial<CitizenProfile>;
+  scheme_ids?: string[] | null;
+  language: LanguageCode;
+  mode: AppMode;
+  operator_override?: boolean;
+}
+
+export interface DraftSessionUpdateRequest {
+  extracted_profile?: Partial<CitizenProfile>;
+  contradictions?: IntakeContradiction[];
+}
+
+export interface OperatorLoginResponse {
+  access_token: string;
+  token_type: string;
+  operator_id: string;
+  role: string;
+  expires_in: number;
+  disclaimer?: string;
+}
+
+export interface OperatorMeResponse {
+  operator_id: string;
+  role: string;
+  disclaimer?: string;
+}
+
+export interface ReadinessUpdateResponse {
+  session_id: string;
+  doc_id: string;
+  status: DocStatus;
+  is_completed: boolean;
+  updated_at: string;
+  completed_docs?: number;
+  total_docs?: number;
+  completion_pct?: number;
+  remaining_docs?: number;
+  critical_path_days?: number;
+  already_held_doc_ids?: string[];
+  disclaimer?: string;
 }
 
 export interface RiskWarning {

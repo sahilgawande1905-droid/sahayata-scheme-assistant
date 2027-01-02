@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.auth import create_operator_token
 from app.core.config import MANDATORY_DISCLAIMER
 from app.db.database import init_db
 from app.db.seed import seed_database
@@ -332,7 +333,7 @@ def test_readiness_tracker_persistence_across_visits(client):
     )
     assert resp_dag.status_code == 200
     token = resp_dag.headers["X-Session-Token"]
-    resp_get = client.get("/api/readiness/sess_persist")
+    resp_get = client.get("/api/readiness/sess_persist", headers={"X-Session-Token": token})
     assert resp_get.status_code == 200
     assert resp_get.json()["completed_docs"] == 0
 
@@ -345,7 +346,7 @@ def test_readiness_tracker_persistence_across_visits(client):
     assert resp_patch.json()["is_completed"] is True
     assert resp_patch.json()["status"] == "OBTAINED"
 
-    resp_get2 = client.get("/api/readiness/sess_persist")
+    resp_get2 = client.get("/api/readiness/sess_persist", headers={"X-Session-Token": token})
     assert resp_get2.status_code == 200
     assert resp_get2.json()["completed_docs"] == 1
 
@@ -385,12 +386,16 @@ def test_intake_hindi_marathi_hinglish_fallback(monkeypatch):
 
 def test_intake_multi_turn_contradiction_detection(client, monkeypatch):
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    r1 = client.post(
+    r1_resp = client.post(
         "/api/intake/extract",
         json={"session_id": "sess_contra", "raw_text": "I am 62 years old earning 45000 a year."},
-    ).json()
+    )
+    assert r1_resp.status_code == 200
+    tok = r1_resp.headers["X-Session-Token"]
+    r1 = r1_resp.json()
     r2 = client.post(
         "/api/intake/extract",
+        headers={"X-Session-Token": tok},
         json={
             "session_id": "sess_contra",
             "raw_text": "I am 62 years old earning 250000 a year.",
@@ -507,7 +512,8 @@ def test_disclaimer_ascii_clean_every_endpoint_and_language(client, monkeypatch)
     ).json()
     assert r_dag["disclaimer"] == MANDATORY_DISCLAIMER and r_dag["disclaimer"].isascii()
 
-    r_bm = client.get("/api/eval/benchmark?run=false").json()
+    op_headers = {"Authorization": f"Bearer {create_operator_token('CSC-MH-01')}"}
+    r_bm = client.get("/api/eval/benchmark?run=false", headers=op_headers).json()
     assert r_bm["disclaimer"] == MANDATORY_DISCLAIMER and r_bm["disclaimer"].isascii()
 
 
@@ -516,11 +522,12 @@ def test_disclaimer_ascii_clean_every_endpoint_and_language(client, monkeypatch)
 # ---------------------------------------------------------------------------
 
 def test_benchmark_persists_eval_run(client, isolated_db):
-    r1 = client.get("/api/eval/benchmark?run=true")
+    op_headers = {"Authorization": f"Bearer {create_operator_token('CSC-MH-01')}"}
+    r1 = client.get("/api/eval/benchmark?run=true", headers=op_headers)
     assert r1.status_code == 200
     rows = isolated_db.execute("SELECT COUNT(*) FROM eval_runs").fetchone()[0]
     assert rows >= 1
-    r2 = client.get("/api/eval/benchmark?run=false")
+    r2 = client.get("/api/eval/benchmark?run=false", headers=op_headers)
     assert r2.status_code == 200
     assert r2.json()["run_id"] == r1.json()["run_id"]
 
@@ -656,7 +663,11 @@ def test_cross_office_dag_ordering_and_get_readiness_order(isolated_db, client):
         json={"session_id": "sess_topo_get", "scheme_ids": ["IGNWPS", "PMAY_G"]},
     )
     assert resp_dag.status_code == 200
-    resp_get = client.get("/api/readiness/sess_topo_get")
+    topo_tok = resp_dag.headers["X-Session-Token"]
+    resp_get = client.get(
+        "/api/readiness/sess_topo_get",
+        headers={"X-Session-Token": topo_tok},
+    )
     assert resp_get.status_code == 200
     get_ids = [d["doc_id"] for d in resp_get.json()["documents"]]
     assert get_ids.index("DOC_AADHAAR") < get_ids.index("DOC_DOMICILE")
@@ -695,20 +706,28 @@ def test_cross_office_dag_ordering_and_get_readiness_order(isolated_db, client):
 def test_session_token_enforcement_on_readiness_and_intake_draft(client, monkeypatch):
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
 
-    # 1. intake_extract must NOT echo session_token to an unauthenticated caller on existing draft
+    # 1. intake_extract must reject unauthenticated overwrites on existing tokenized draft (403)
     r_draft1 = client.post(
         "/api/intake/extract",
         json={"session_id": "sess_draft_auth", "raw_text": "I am 62 years old."},
     )
     assert r_draft1.status_code == 200
-    assert r_draft1.headers.get("X-Session-Token")
+    draft_tok = r_draft1.headers.get("X-Session-Token")
+    assert draft_tok
 
     r_draft2_unauth = client.post(
         "/api/intake/extract",
         json={"session_id": "sess_draft_auth", "raw_text": "I am 20 years old."},
     )
-    assert r_draft2_unauth.status_code == 200
+    assert r_draft2_unauth.status_code == 403
     assert "X-Session-Token" not in r_draft2_unauth.headers
+
+    r_draft2_ok = client.post(
+        "/api/intake/extract",
+        headers={"X-Session-Token": draft_tok},
+        json={"session_id": "sess_draft_auth", "raw_text": "I am 62 years old."},
+    )
+    assert r_draft2_ok.status_code == 200
 
     # 2. POST /api/readiness/dag mints X-Session-Token for new session and enforces it thereafter
     r_dag = client.post(

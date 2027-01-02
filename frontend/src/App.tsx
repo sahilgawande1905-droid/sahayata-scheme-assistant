@@ -3,24 +3,36 @@ import { useTranslation } from 'react-i18next';
 import {
   ApiError,
   buildReadinessDag,
+  clearOperatorSessionTokens,
+  clearOperatorToken,
   evaluateSchemes,
   extractIntake,
+  getOperatorToken,
   getReadinessSession,
   getSessionDetail,
+  operatorMe,
+  patchSessionDraft,
   updateReadinessDoc,
 } from './api/client';
-import { FooterBanner, TopBar, type ActiveTab } from './components/Layout';
+import {
+  FooterBanner,
+  TopBar,
+  type OperatorTab,
+  type PortalMode,
+} from './components/Layout';
 import type {
   CitizenProfile,
   DocStatus,
   IntakeContradiction,
   LanguageCode,
+  OperatorMeResponse,
   ReadinessDagResponse,
   RiskWarning,
   SchemeEvaluation,
   SessionDetailResponse,
 } from './types/api';
 import { HelperConsole } from './views/HelperConsole';
+import { OperatorLogin } from './views/OperatorLogin';
 import { QualityScorecard } from './views/QualityScorecard';
 import { Step1TellUs } from './views/Step1TellUs';
 import { Step2ConfirmDetails } from './views/Step2ConfirmDetails';
@@ -32,8 +44,11 @@ type WizardStep = 1 | 2 | 3 | 4;
 const STORAGE_KEYS = {
   SESSION_ID: 'sahayata_session_id',
   STEP: 'sahayata_step',
-  TAB: 'sahayata_active_tab',
+  OP_SESSION_ID: 'sahayata_operator_session_id',
+  OP_STEP: 'sahayata_operator_step',
   LANG: 'sahayata_language',
+  PORTAL_MODE: 'sahayata_portal_mode',
+  OPERATOR_TAB: 'sahayata_operator_tab',
 } as const;
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
@@ -46,8 +61,12 @@ function isLanguageCode(val: string | null): val is LanguageCode {
   return val === 'en' || val === 'hi' || val === 'mr';
 }
 
-function isActiveTab(val: string | null): val is ActiveTab {
-  return val === 'wizard' || val === 'helper' || val === 'scorecard';
+function isPortalMode(val: string | null): val is PortalMode {
+  return val === 'citizen' || val === 'operator';
+}
+
+function isOperatorTab(val: string | null): val is OperatorTab {
+  return val === 'queue' || val === 'intake' || val === 'audit';
 }
 
 function parseStep(val: string | null): WizardStep {
@@ -69,17 +88,21 @@ function syncSessionUrlParam(sessionId: string | null): void {
 
 export const App: React.FC = () => {
   const { t, i18n } = useTranslation();
-  const [activeTab, setActiveTab] = useState<ActiveTab>('wizard');
+  const [portalMode, setPortalMode] = useState<PortalMode>('citizen');
+  const [operatorTab, setOperatorTab] = useState<OperatorTab>('queue');
+  const [operatorUser, setOperatorUser] = useState<OperatorMeResponse | null>(null);
+  const [checkingOperatorAuth, setCheckingOperatorAuth] = useState(false);
+
   const [language, setLanguage] = useState<LanguageCode>('en');
   const [step, setStep] = useState<WizardStep>(1);
 
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [isProfileConfirmed, setIsProfileConfirmed] = useState(false);
   const [rawText, setRawText] = useState('');
   const [profile, setProfile] = useState<Partial<CitizenProfile>>({});
   const [contradictions, setContradictions] = useState<IntakeContradiction[]>([]);
   const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
   const [missingFields, setMissingFields] = useState<string[]>([]);
-  const [aiMode, setAiMode] = useState<'gemini' | 'fallback'>('fallback');
   const [evaluations, setEvaluations] = useState<SchemeEvaluation[]>([]);
   const [riskWarnings, setRiskWarnings] = useState<RiskWarning[]>([]);
   const [dag, setDag] = useState<ReadinessDagResponse | null>(null);
@@ -100,10 +123,33 @@ export const App: React.FC = () => {
   const clearPersistedSession = () => {
     localStorage.removeItem(STORAGE_KEYS.SESSION_ID);
     localStorage.setItem(STORAGE_KEYS.STEP, '1');
+    sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
+    sessionStorage.removeItem(STORAGE_KEYS.OP_STEP);
     syncSessionUrlParam(null);
   };
 
-  // Restore session & UI state on initial page load / F5 refresh
+  const resetWizardState = () => {
+    setStep(1);
+    setLoading(false);
+    setSessionId(null);
+    setIsProfileConfirmed(false);
+    setRawText('');
+    setProfile({});
+    setContradictions([]);
+    setFollowUpQuestions([]);
+    setMissingFields([]);
+    setEvaluations([]);
+    setRiskWarnings([]);
+    setDag(null);
+    setChecklistSchemeIds([]);
+    setHeldDocIds([]);
+    setCompletedMap({});
+    setDocStatusMap({});
+    setDisclaimer(undefined);
+    setError(null);
+  };
+
+  // Restore session & operator workspace state on initial page load / F5 refresh
   useEffect(() => {
     let cancelled = false;
 
@@ -121,18 +167,67 @@ export const App: React.FC = () => {
         localStorage.removeItem(STORAGE_KEYS.SESSION_ID);
       }
 
-      const targetSessionId = urlSession || storedSession;
-
-      const savedTab = localStorage.getItem(STORAGE_KEYS.TAB);
       const savedStep = parseStep(localStorage.getItem(STORAGE_KEYS.STEP));
       const savedLang = localStorage.getItem(STORAGE_KEYS.LANG);
+      const savedPortal = sessionStorage.getItem(STORAGE_KEYS.PORTAL_MODE);
+      const savedOpTab = sessionStorage.getItem(STORAGE_KEYS.OPERATOR_TAB);
+      const restoredPortalMode: PortalMode = isPortalMode(savedPortal) ? savedPortal : 'citizen';
 
       if (isLanguageCode(savedLang)) {
         setLanguage(savedLang);
         void i18n.changeLanguage(savedLang);
       }
-      if (isActiveTab(savedTab)) {
-        setActiveTab(savedTab);
+      if (isPortalMode(savedPortal)) {
+        setPortalMode(savedPortal);
+      }
+      if (isOperatorTab(savedOpTab)) {
+        setOperatorTab(savedOpTab);
+      }
+
+      let verifiedOpUser: OperatorMeResponse | null = null;
+      const existingOpToken = getOperatorToken();
+      if (existingOpToken) {
+        try {
+          const me = await operatorMe();
+          if (!cancelled) {
+            verifiedOpUser = me;
+            setOperatorUser(me);
+          }
+        } catch (authErr) {
+          if (!cancelled) {
+            if (authErr instanceof ApiError && authErr.status === 401) {
+              clearOperatorToken();
+              clearOperatorSessionTokens();
+              setOperatorUser(null);
+            }
+          }
+        }
+      }
+
+      if (restoredPortalMode === 'operator' && !verifiedOpUser) {
+        syncSessionUrlParam(null);
+        if (!cancelled) {
+          hydratedRef.current = true;
+          setRestoring(false);
+        }
+        return;
+      }
+
+      const rawOpStoredSession = sessionStorage.getItem(STORAGE_KEYS.OP_SESSION_ID);
+      const opStoredSession = isValidSessionId(rawOpStoredSession) ? rawOpStoredSession : null;
+      if (rawOpStoredSession && !opStoredSession) {
+        sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
+      }
+
+      const targetSessionId =
+        restoredPortalMode === 'operator' ? opStoredSession : urlSession || storedSession;
+      const effectiveSavedStep =
+        restoredPortalMode === 'operator'
+          ? parseStep(sessionStorage.getItem(STORAGE_KEYS.OP_STEP))
+          : savedStep;
+
+      if (restoredPortalMode === 'operator') {
+        syncSessionUrlParam(null);
       }
 
       if (!targetSessionId) {
@@ -148,6 +243,7 @@ export const App: React.FC = () => {
         if (cancelled) return;
 
         setSessionId(detail.session_id);
+        setIsProfileConfirmed(detail.is_profile_confirmed);
         setRawText(detail.raw_input_text ?? '');
         setProfile(detail.confirmed_profile ?? detail.extracted_profile ?? {});
         setEvaluations(detail.evaluation_results ?? []);
@@ -155,9 +251,6 @@ export const App: React.FC = () => {
         setFollowUpQuestions(detail.intake_meta?.follow_up_questions ?? []);
         setMissingFields(detail.intake_meta?.missing_fields ?? []);
         setContradictions(detail.intake_meta?.contradictions ?? []);
-        if (detail.intake_meta?.ai_mode === 'gemini' || detail.intake_meta?.ai_mode === 'fallback') {
-          setAiMode(detail.intake_meta.ai_mode);
-        }
         const restoredHeldIds = detail.already_held_doc_ids ?? [];
         setHeldDocIds(restoredHeldIds);
         setDisclaimer(detail.disclaimer);
@@ -169,9 +262,9 @@ export const App: React.FC = () => {
 
         const evals = detail.evaluation_results ?? [];
         const hasProfile = Boolean(detail.confirmed_profile ?? detail.extracted_profile);
-        let resolvedStep: WizardStep = savedStep;
+        let resolvedStep: WizardStep = effectiveSavedStep;
 
-        if (urlSession && !storedSession && savedStep === 1) {
+        if (restoredPortalMode === 'citizen' && urlSession && !storedSession && effectiveSavedStep === 1) {
           resolvedStep = evals.length > 0 ? 3 : hasProfile ? 2 : 1;
         }
 
@@ -221,7 +314,12 @@ export const App: React.FC = () => {
             }
           } catch (step4Err) {
             if (!cancelled) {
-              if (!(step4Err instanceof ApiError && step4Err.status === 404)) {
+              if (
+                !(
+                  step4Err instanceof ApiError &&
+                  (step4Err.status === 401 || step4Err.status === 403 || step4Err.status === 404)
+                )
+              ) {
                 setError(
                   step4Err instanceof Error
                     ? step4Err.message
@@ -239,7 +337,13 @@ export const App: React.FC = () => {
                 setRiskWarnings(persisted.risk_warnings ?? []);
               }
             } catch (step3Err) {
-              if (!cancelled && !(step3Err instanceof ApiError && step3Err.status === 404)) {
+              if (
+                !cancelled &&
+                !(
+                  step3Err instanceof ApiError &&
+                  (step3Err.status === 401 || step3Err.status === 403 || step3Err.status === 404)
+                )
+              ) {
                 setError(
                   step3Err instanceof Error ? step3Err.message : t('restoreSessionError')
                 );
@@ -254,10 +358,25 @@ export const App: React.FC = () => {
         }
       } catch (err) {
         if (!cancelled) {
-          if (err instanceof ApiError && err.status === 404) {
-            clearPersistedSession();
-            setSessionId(null);
-            setStep(1);
+          if (
+            err instanceof ApiError &&
+            (err.status === 401 || err.status === 403 || err.status === 404)
+          ) {
+            if (restoredPortalMode === 'operator') {
+              sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
+              sessionStorage.removeItem(STORAGE_KEYS.OP_STEP);
+              resetWizardState();
+              if (err.status === 401) {
+                clearOperatorToken();
+                clearOperatorSessionTokens();
+                setOperatorUser(null);
+              }
+            } else {
+              clearPersistedSession();
+              setSessionId(null);
+              setIsProfileConfirmed(false);
+              setStep(1);
+            }
           } else {
             setSessionId(targetSessionId);
             setError(err instanceof Error && err.message ? err.message : t('restoreSessionError'));
@@ -277,21 +396,34 @@ export const App: React.FC = () => {
     };
   }, [i18n]);
 
-  // Persist active state to localStorage & mirror sessionId in URL query param
+  // Persist active state to localStorage/sessionStorage & mirror citizen sessionId in URL query param
   useEffect(() => {
     if (!hydratedRef.current) return;
 
-    if (sessionId) {
-      localStorage.setItem(STORAGE_KEYS.SESSION_ID, sessionId);
+    if (portalMode === 'citizen') {
+      if (sessionId) {
+        localStorage.setItem(STORAGE_KEYS.SESSION_ID, sessionId);
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.SESSION_ID);
+      }
+      syncSessionUrlParam(sessionId);
+      localStorage.setItem(STORAGE_KEYS.STEP, String(step));
+    } else if (operatorUser) {
+      if (sessionId) {
+        sessionStorage.setItem(STORAGE_KEYS.OP_SESSION_ID, sessionId);
+      } else {
+        sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
+      }
+      sessionStorage.setItem(STORAGE_KEYS.OP_STEP, String(step));
+      syncSessionUrlParam(null);
     } else {
-      localStorage.removeItem(STORAGE_KEYS.SESSION_ID);
+      syncSessionUrlParam(null);
     }
-    syncSessionUrlParam(sessionId);
 
-    localStorage.setItem(STORAGE_KEYS.STEP, String(step));
-    localStorage.setItem(STORAGE_KEYS.TAB, activeTab);
     localStorage.setItem(STORAGE_KEYS.LANG, language);
-  }, [sessionId, step, activeTab, language]);
+    sessionStorage.setItem(STORAGE_KEYS.PORTAL_MODE, portalMode);
+    sessionStorage.setItem(STORAGE_KEYS.OPERATOR_TAB, operatorTab);
+  }, [sessionId, step, portalMode, operatorUser, operatorTab, language]);
 
   const goToStep = (nextStep: WizardStep) => {
     transitionSeqRef.current += 1;
@@ -300,16 +432,79 @@ export const App: React.FC = () => {
     setStep(nextStep);
   };
 
+  const handleOpenOperatorPortal = async () => {
+    setPortalMode('operator');
+    setError(null);
+    syncSessionUrlParam(null);
+    const token = getOperatorToken();
+    if (!token) {
+      setOperatorUser(null);
+      return;
+    }
+    if (operatorUser) {
+      sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
+      sessionStorage.removeItem(STORAGE_KEYS.OP_STEP);
+      resetWizardState();
+      return;
+    }
+    setCheckingOperatorAuth(true);
+    try {
+      const me = await operatorMe();
+      sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
+      sessionStorage.removeItem(STORAGE_KEYS.OP_STEP);
+      resetWizardState();
+      setOperatorUser(me);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearOperatorToken();
+        clearOperatorSessionTokens();
+        setOperatorUser(null);
+      }
+    } finally {
+      setCheckingOperatorAuth(false);
+    }
+  };
+
+  const handleBackToCitizen = () => {
+    transitionSeqRef.current += 1;
+    setError(null);
+    if (operatorUser) {
+      resetWizardState();
+      syncSessionUrlParam(null);
+    }
+    setPortalMode('citizen');
+  };
+
+  const handleOperatorLogout = () => {
+    transitionSeqRef.current += 1;
+    clearOperatorToken();
+    clearOperatorSessionTokens();
+    setOperatorUser(null);
+    setPortalMode('citizen');
+    setOperatorTab('queue');
+    clearPersistedSession();
+    resetWizardState();
+  };
+
+  const handleOperatorAuthExpired = () => {
+    transitionSeqRef.current += 1;
+    clearOperatorToken();
+    clearOperatorSessionTokens();
+    setOperatorUser(null);
+    setPortalMode('operator');
+    setLoading(false);
+    setError(null);
+  };
+
   const handleLanguageChange = (lang: LanguageCode) => {
     setLanguage(lang);
     void i18n.changeLanguage(lang);
-    if (
-      sessionId &&
-      evaluations.length > 0 &&
-      (step === 3 || step === 4) &&
-      activeTab === 'wizard'
-    ) {
+    const wizardVisible =
+      portalMode === 'citizen' ||
+      (portalMode === 'operator' && Boolean(operatorUser) && operatorTab === 'intake');
+    if (sessionId && evaluations.length > 0 && (step === 3 || step === 4) && wizardVisible) {
       const seq = ++transitionSeqRef.current;
+      const isOperator = portalMode === 'operator' && Boolean(operatorUser);
       void (async () => {
         try {
           const res = await evaluateSchemes({
@@ -317,7 +512,8 @@ export const App: React.FC = () => {
             confirmed: true,
             confirmed_profile: profile,
             language: lang,
-            mode: 'citizen',
+            mode: isOperator ? 'csc_operator' : 'citizen',
+            ...(isOperator ? { operator_override: true } : {}),
           });
           if (transitionSeqRef.current !== seq) return;
           setEvaluations(res.evaluations);
@@ -325,6 +521,10 @@ export const App: React.FC = () => {
           setDisclaimer(res.disclaimer);
         } catch (err) {
           if (transitionSeqRef.current !== seq) return;
+          if (isOperator && err instanceof ApiError && err.status === 401) {
+            handleOperatorAuthExpired();
+            return;
+          }
           if (!(err instanceof ApiError && (err.status === 403 || err.status === 409))) {
             setError(err instanceof Error ? err.message : 'Failed to translate evaluation');
           }
@@ -335,48 +535,39 @@ export const App: React.FC = () => {
 
   const handleStartNewCheck = () => {
     transitionSeqRef.current += 1;
-    clearPersistedSession();
-    localStorage.setItem(STORAGE_KEYS.TAB, 'wizard');
-    setActiveTab('wizard');
-    setStep(1);
-    setLoading(false);
-    setSessionId(null);
-    setRawText('');
-    setProfile({});
-    setContradictions([]);
-    setFollowUpQuestions([]);
-    setMissingFields([]);
-    setAiMode('fallback');
-    setEvaluations([]);
-    setRiskWarnings([]);
-    setDag(null);
-    setChecklistSchemeIds([]);
-    setHeldDocIds([]);
-    setCompletedMap({});
-    setDocStatusMap({});
-    setDisclaimer(undefined);
-    setError(null);
+    if (portalMode === 'operator' && operatorUser) {
+      sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
+      sessionStorage.removeItem(STORAGE_KEYS.OP_STEP);
+      resetWizardState();
+      setOperatorTab('intake');
+    } else {
+      clearPersistedSession();
+      resetWizardState();
+      setPortalMode('citizen');
+    }
   };
 
   const handleExtract = async () => {
     const seq = ++transitionSeqRef.current;
+    const isOperator = portalMode === 'operator' && Boolean(operatorUser);
+    const startFreshSession = isProfileConfirmed;
     setLoading(true);
     setError(null);
     try {
       const res = await extractIntake({
-        session_id: sessionId,
+        session_id: startFreshSession ? null : sessionId,
         raw_text: rawText,
         language,
-        mode: activeTab === 'helper' ? 'csc_operator' : 'citizen',
-        existing_profile: profile,
+        mode: isOperator ? 'csc_operator' : 'citizen',
+        existing_profile: startFreshSession ? {} : profile,
       });
       if (transitionSeqRef.current !== seq) return;
       setSessionId(res.session_id);
+      setIsProfileConfirmed(false);
       setProfile(res.extracted_profile);
       setContradictions(res.contradictions);
       setFollowUpQuestions(res.follow_up_questions ?? []);
       setMissingFields(res.missing_fields ?? []);
-      setAiMode(res.ai_mode);
       setEvaluations([]);
       setRiskWarnings([]);
       setDag(null);
@@ -388,6 +579,10 @@ export const App: React.FC = () => {
       setStep(2);
     } catch (err) {
       if (transitionSeqRef.current !== seq) return;
+      if (isOperator && err instanceof ApiError && err.status === 401) {
+        handleOperatorAuthExpired();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed to extract details');
     } finally {
       if (transitionSeqRef.current === seq) {
@@ -397,13 +592,28 @@ export const App: React.FC = () => {
   };
 
   const handleDismissContradiction = (field: string, chosenValue: unknown) => {
-    setProfile((prev) => ({ ...prev, [field]: chosenValue }));
-    setContradictions((prev) => prev.filter((c) => c.field !== field));
+    const nextProfile = { ...profile, [field]: chosenValue };
+    const nextContradictions = contradictions.filter((c) => c.field !== field);
+    const isOperator = portalMode === 'operator' && Boolean(operatorUser);
+    setProfile(nextProfile);
+    setContradictions(nextContradictions);
+    if (sessionId) {
+      void patchSessionDraft(sessionId, {
+        extracted_profile: nextProfile,
+        contradictions: nextContradictions,
+      }).catch((err) => {
+        if (isOperator && err instanceof ApiError && err.status === 401) {
+          handleOperatorAuthExpired();
+        }
+        // Non-blocking otherwise: local state already updated if session is confirmed or offline
+      });
+    }
   };
 
   const handleConfirmEvaluate = async () => {
     const sid = sessionId || `sess_${Date.now()}`;
     const seq = ++transitionSeqRef.current;
+    const isOperator = portalMode === 'operator' && Boolean(operatorUser);
     setLoading(true);
     setError(null);
     try {
@@ -412,16 +622,23 @@ export const App: React.FC = () => {
         confirmed: true,
         confirmed_profile: profile,
         language,
-        mode: activeTab === 'helper' ? 'csc_operator' : 'citizen',
+        mode: isOperator ? 'csc_operator' : 'citizen',
+        ...(isOperator ? { operator_override: true } : {}),
       });
       if (transitionSeqRef.current !== seq) return;
       setSessionId(res.session_id);
+      setIsProfileConfirmed(true);
       setEvaluations(res.evaluations);
       setRiskWarnings(res.risk_warnings);
+      setChecklistSchemeIds([]);
       setDisclaimer(res.disclaimer);
       setStep(3);
     } catch (err) {
       if (transitionSeqRef.current !== seq) return;
+      if (isOperator && err instanceof ApiError && err.status === 401) {
+        handleOperatorAuthExpired();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Evaluation failed');
     } finally {
       if (transitionSeqRef.current === seq) {
@@ -430,9 +647,22 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleOpenChecklist = async (schemeIds: string[]) => {
+  const syncDocMapsFromDag = (dagRes: ReadinessDagResponse) => {
+    const nextCompleted: Record<string, boolean> = {};
+    const nextStatuses: Record<string, DocStatus> = {};
+    dagRes.dag_nodes.forEach((node) => {
+      const st = (node.status ?? (node.held ? 'OBTAINED' : 'PENDING')) as DocStatus;
+      nextStatuses[node.doc_id] = st;
+      nextCompleted[node.doc_id] = st === 'OBTAINED';
+    });
+    setDocStatusMap(nextStatuses);
+    setCompletedMap(nextCompleted);
+  };
+
+  const handleBuildDag = async (schemeIds: string[]) => {
     if (!sessionId) return;
     const seq = ++transitionSeqRef.current;
+    const isOperator = portalMode === 'operator' && Boolean(operatorUser);
     setLoading(true);
     setError(null);
     try {
@@ -445,6 +675,7 @@ export const App: React.FC = () => {
       setChecklistSchemeIds(schemeIds);
       setDag(res);
       setDisclaimer(res.disclaimer);
+      syncDocMapsFromDag(res);
 
       try {
         const persisted = await getReadinessSession(sessionId);
@@ -458,10 +689,12 @@ export const App: React.FC = () => {
         setCompletedMap(map);
         setDocStatusMap(statusMap);
       } catch (readErr) {
-        if (
-          transitionSeqRef.current === seq &&
-          !(readErr instanceof ApiError && readErr.status === 404)
-        ) {
+        if (transitionSeqRef.current !== seq) return;
+        if (isOperator && readErr instanceof ApiError && readErr.status === 401) {
+          handleOperatorAuthExpired();
+          return;
+        }
+        if (!(readErr instanceof ApiError && readErr.status === 404)) {
           setError(
             readErr instanceof Error ? readErr.message : 'Failed to load checklist progress'
           );
@@ -470,6 +703,10 @@ export const App: React.FC = () => {
       setStep(4);
     } catch (err) {
       if (transitionSeqRef.current !== seq) return;
+      if (isOperator && err instanceof ApiError && err.status === 401) {
+        handleOperatorAuthExpired();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed to build document checklist');
     } finally {
       if (transitionSeqRef.current === seq) {
@@ -481,6 +718,7 @@ export const App: React.FC = () => {
   const handleToggleHeldDoc = async (docId: string) => {
     if (!sessionId || checklistSchemeIds.length === 0) return;
     const seq = ++transitionSeqRef.current;
+    const isOperator = portalMode === 'operator' && Boolean(operatorUser);
     const nextHeld = heldDocIds.includes(docId)
       ? heldDocIds.filter((id) => id !== docId)
       : [...heldDocIds, docId];
@@ -496,8 +734,13 @@ export const App: React.FC = () => {
       setHeldDocIds(nextHeld);
       setDag(res);
       setDisclaimer(res.disclaimer);
+      syncDocMapsFromDag(res);
     } catch (err) {
       if (transitionSeqRef.current !== seq) return;
+      if (isOperator && err instanceof ApiError && err.status === 401) {
+        handleOperatorAuthExpired();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed to update held documents');
     } finally {
       if (transitionSeqRef.current === seq) {
@@ -510,6 +753,7 @@ export const App: React.FC = () => {
     if (!sessionId) return;
     const docSeq = (docPatchSeqRef.current[docId] ?? 0) + 1;
     docPatchSeqRef.current[docId] = docSeq;
+    const isOperator = portalMode === 'operator' && Boolean(operatorUser);
 
     const prevStatus = docStatusMap[docId] ?? (completedMap[docId] ? 'OBTAINED' : 'PENDING');
     const prevCompleted = completedMap[docId] ?? prevStatus === 'OBTAINED';
@@ -518,11 +762,40 @@ export const App: React.FC = () => {
     setDocStatusMap((prev) => ({ ...prev, [docId]: nextStatus }));
     setCompletedMap((prev) => ({ ...prev, [docId]: nextCompleted }));
     try {
-      await updateReadinessDoc(sessionId, docId, nextCompleted, nextStatus);
+      const res = await updateReadinessDoc(sessionId, docId, nextCompleted, nextStatus);
+      if (docPatchSeqRef.current[docId] !== docSeq) return;
+      if (res.already_held_doc_ids) {
+        setHeldDocIds(res.already_held_doc_ids);
+      } else {
+        setHeldDocIds((prev) =>
+          nextStatus === 'OBTAINED'
+            ? prev.includes(docId)
+              ? prev
+              : [...prev, docId]
+            : prev.filter((id) => id !== docId)
+        );
+      }
+      setDag((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          remaining_docs: res.remaining_docs ?? prev.remaining_docs,
+          critical_path_days: res.critical_path_days ?? prev.critical_path_days,
+          dag_nodes: prev.dag_nodes.map((node) =>
+            node.doc_id === docId
+              ? { ...node, status: res.status, held: res.status === 'OBTAINED' }
+              : node
+          ),
+        };
+      });
     } catch (err) {
       if (docPatchSeqRef.current[docId] === docSeq) {
         setDocStatusMap((prev) => ({ ...prev, [docId]: prevStatus }));
         setCompletedMap((prev) => ({ ...prev, [docId]: prevCompleted }));
+        if (isOperator && err instanceof ApiError && err.status === 401) {
+          handleOperatorAuthExpired();
+          return;
+        }
         setError(err instanceof Error ? err.message : 'Failed to update document status');
       }
     }
@@ -536,6 +809,7 @@ export const App: React.FC = () => {
     transitionSeqRef.current += 1;
     setLoading(false);
     setSessionId(detail.session_id);
+    setIsProfileConfirmed(detail.is_profile_confirmed);
     setRawText(detail.raw_input_text ?? '');
     setProfile(detail.confirmed_profile ?? detail.extracted_profile ?? {});
     setEvaluations(detail.evaluation_results ?? []);
@@ -549,27 +823,50 @@ export const App: React.FC = () => {
     setDocStatusMap({});
     setRiskWarnings(detail.risk_warnings ?? []);
     setError(null);
-    setActiveTab('wizard');
+    setPortalMode('operator');
+    setOperatorTab('intake');
     setStep(2);
   };
+
+  const showWizard =
+    portalMode === 'citizen' ||
+    (portalMode === 'operator' && Boolean(operatorUser) && operatorTab === 'intake');
 
   return (
     <div className="min-h-screen flex flex-col">
       <TopBar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        portalMode={portalMode}
+        operatorUser={operatorUser}
+        operatorTab={operatorTab}
+        onSelectOperatorTab={setOperatorTab}
+        onBackToCitizen={handleBackToCitizen}
+        onOperatorLogout={handleOperatorLogout}
         language={language}
         onChangeLanguage={handleLanguageChange}
         onStartNewCheck={handleStartNewCheck}
       />
 
-      {restoring ? (
+      {restoring || checkingOperatorAuth ? (
         <main className="flex-1 max-w-4xl w-full mx-auto px-lg py-2xl flex items-center justify-center">
-          <p className="font-body text-body-lg text-on-surface-subtle">{t('restoringSession')}</p>
+          <p className="font-body text-body-lg text-on-surface-subtle">
+            {checkingOperatorAuth ? t('checkingOperatorSession') : t('restoringSession')}
+          </p>
         </main>
+      ) : portalMode === 'operator' && !operatorUser ? (
+        <OperatorLogin
+          onSuccess={(user) => {
+            sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
+            sessionStorage.removeItem(STORAGE_KEYS.OP_STEP);
+            resetWizardState();
+            syncSessionUrlParam(null);
+            setOperatorUser(user);
+            setOperatorTab('queue');
+          }}
+          onBackToCitizen={handleBackToCitizen}
+        />
       ) : (
         <>
-          {activeTab === 'wizard' && step === 1 && (
+          {showWizard && step === 1 && (
             <Step1TellUs
               rawText={rawText}
               onChangeText={setRawText}
@@ -579,7 +876,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeTab === 'wizard' && step === 2 && (
+          {showWizard && step === 2 && (
             <Step2ConfirmDetails
               profile={profile}
               onChangeProfile={setProfile}
@@ -587,7 +884,6 @@ export const App: React.FC = () => {
               onDismissContradiction={handleDismissContradiction}
               followUpQuestions={followUpQuestions}
               missingFields={missingFields}
-              aiMode={aiMode}
               onBack={() => goToStep(1)}
               onConfirm={() => void handleConfirmEvaluate()}
               loading={loading}
@@ -595,18 +891,19 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeTab === 'wizard' && step === 3 && (
+          {showWizard && step === 3 && (
             <Step3SchemeMatches
               evaluations={evaluations}
               riskWarnings={riskWarnings}
+              initialSelectedSchemeIds={checklistSchemeIds}
               onBackToDetails={() => goToStep(2)}
-              onOpenChecklist={(ids) => void handleOpenChecklist(ids)}
+              onOpenChecklist={(ids) => void handleBuildDag(ids)}
               loadingDag={loading}
               error={error}
             />
           )}
 
-          {activeTab === 'wizard' && step === 4 && dag && (
+          {showWizard && step === 4 && dag && (
             <Step4VisitPlan
               dag={dag}
               riskWarnings={riskWarnings}
@@ -622,18 +919,27 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeTab === 'helper' && (
+          {portalMode === 'operator' && operatorUser && operatorTab === 'queue' && (
             <HelperConsole
               language={language}
               onResumeInWizard={handleResumeInWizard}
+              onAuthExpired={handleOperatorAuthExpired}
             />
           )}
 
-          {activeTab === 'scorecard' && <QualityScorecard />}
+          {portalMode === 'operator' && operatorUser && operatorTab === 'audit' && (
+            <QualityScorecard onAuthExpired={handleOperatorAuthExpired} />
+          )}
         </>
       )}
 
-      <FooterBanner disclaimer={disclaimer} />
+      <FooterBanner
+        disclaimer={disclaimer}
+        portalMode={portalMode}
+        operatorUser={operatorUser}
+        onOpenOperatorPortal={() => void handleOpenOperatorPortal()}
+        onBackToCitizen={handleBackToCitizen}
+      />
     </div>
   );
 };

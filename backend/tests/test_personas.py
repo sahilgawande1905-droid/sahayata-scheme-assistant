@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.auth import create_operator_token
 from app.core.config import MANDATORY_DISCLAIMER
 from app.db.database import init_db
 from app.db.seed import seed_database
@@ -167,7 +168,8 @@ def test_dag_planner_dedup_and_critical_path(db_conn, client):
 
 
 def test_eval_benchmark_endpoint(client):
-    resp = client.get("/api/eval/benchmark?run=true")
+    op_headers = {"Authorization": f"Bearer {create_operator_token('CSC-MH-01')}"}
+    resp = client.get("/api/eval/benchmark?run=true", headers=op_headers)
     assert resp.status_code == 200
     data = resp.json()
     assert data["total_personas"] == len(SYNTHETIC_PERSONAS)

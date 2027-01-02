@@ -32,8 +32,24 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
 
+  const criticalPathSet = new Set(dag.critical_path_doc_ids);
+  const heldSet = new Set(heldDocIds);
+  const dagNodeStatusMap = new Map<string, string>(
+    dag.dag_nodes.map((node) => [node.doc_id, node.status ?? (node.held ? 'OBTAINED' : 'PENDING')])
+  );
+
+  const isDocSatisfied = (docId: string): boolean => {
+    if (heldSet.has(docId)) return true;
+    const status =
+      docStatusMap[docId] ??
+      (completedMap[docId] ? 'OBTAINED' : dagNodeStatusMap.get(docId));
+    return status === 'OBTAINED';
+  };
+
   const sharedCertCount = dag.office_groups.reduce(
-    (acc, g) => acc + g.docs.filter((d) => d.required_by_schemes.length > 1).length,
+    (acc, g) =>
+      acc +
+      g.docs.filter((d) => d.required_by_schemes.length > 1 && !isDocSatisfied(d.doc_id)).length,
     0
   );
 
@@ -49,9 +65,6 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
     }
     incomingPrereqsByDoc.set(edge.to, list);
   });
-
-  const criticalPathSet = new Set(dag.critical_path_doc_ids);
-  const heldSet = new Set(heldDocIds);
 
   return (
     <main className="flex-1 max-w-5xl w-full mx-auto px-lg py-2xl flex flex-col gap-xl">
@@ -202,12 +215,13 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
                     ? 'OBTAINED'
                     : ((doc.status as DocStatus) || 'PENDING'));
                 const checked = resolvedStatus === 'OBTAINED';
-                const prereqIds =
+                const allPrereqIds =
                   incomingPrereqsByDoc.get(doc.doc_id) ?? doc.prerequisites;
-                const readablePrereqs = prereqIds
+                const pendingPrereqIds = allPrereqIds.filter((pid) => !isDocSatisfied(pid));
+                const readablePrereqs = pendingPrereqIds
                   .map((pid) => docNameMap.get(pid) ?? pid)
                   .join(', ');
-                const onCriticalPath = criticalPathSet.has(doc.doc_id);
+                const onCriticalPath = criticalPathSet.has(doc.doc_id) && !isDocSatisfied(doc.doc_id);
 
                 const statusBadgeStyle =
                   resolvedStatus === 'OBTAINED'
@@ -244,7 +258,7 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
                             </span>
                           )}
                         </div>
-                        {prereqIds.length > 0 && (
+                        {pendingPrereqIds.length > 0 && (
                           <div className="flex flex-wrap items-center gap-xs">
                             <span className="inline-flex items-center gap-xs px-sm py-0.5 rounded-sm bg-surface-subtle text-on-surface-subtle border border-outline-subtle font-body text-body-sm">
                               {t('requiresFirst', { prereqs: readablePrereqs })}

@@ -1,36 +1,57 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import type { LanguageCode } from '../types/api';
+import { normalizeLang } from '../utils/labels';
 
-const STARTER_STORIES = [
+const STARTER_STORIES: Array<{
+  icon: string;
+  labelKey: string;
+  story: Record<LanguageCode, string>;
+}> = [
   {
     icon: 'person',
     labelKey: 'preset1Label',
-    story:
-      'I am a 62-year-old widow living in a village in Maharashtra. My family earns about ₹45,000 a year, I hold a BPL card, I do not own a pucca house and I am on the Gram Sabha priority list, and my Aadhaar is not linked to my bank account.',
+    story: {
+      en: 'I am a 62-year-old widow living in a village in Maharashtra. My family earns about ₹45,000 a year, I hold a BPL card, I do not own a pucca house and I am on the Gram Sabha priority list, and my Aadhaar is not linked to my bank account.',
+      hi: 'मैं महाराष्ट्र के एक गाँव में रहने वाली 62 साल की विधवा हूँ। मेरे परिवार की सालाना आय ₹45,000 है, मेरे पास बीपीएल कार्ड है, मेरा पक्का मकान नहीं है और मेरा नाम ग्राम सभा प्राथमिकता सूची में है, तथा मेरा आधार बैंक खाते से लिंक नहीं है।',
+      mr: 'मी महाराष्ट्रातील एका गावात राहणारी विधवा आहे आणि माझे वय 62 आहे. माझ्या कुटुंबाचे वार्षिक उत्पन्न ₹45,000 आहे, माझ्याकडे बीपीएल कार्ड आहे, माझे पक्के घर नाही आणि माझे नाव ग्रामसभा प्राथमिकता यादीत आहे, तसेच माझे आधार बँक खात्याशी जोडलेले नाही.',
+    },
   },
   {
     icon: 'school',
     labelKey: 'preset2Label',
-    story:
-      'I am a 19-year-old OBC college student in Maharashtra with annual family income 1.2 lakh, unsure which attendance details are needed.',
+    story: {
+      en: 'I am a 19-year-old OBC college student in Maharashtra with annual family income 1.2 lakh, unsure which attendance details are needed.',
+      hi: 'मैं महाराष्ट्र का 19 साल का OBC कॉलेज छात्र हूँ और मेरे परिवार की सालाना आय 1.2 लाख रुपये है, लेकिन मुझे यह नहीं पता कि कितनी उपस्थिति की जानकारी ज़रूरी है।',
+      mr: 'मी महाराष्ट्रातील OBC महाविद्यालयीन विद्यार्थी आहे, माझे वय 19 आहे आणि आमच्या कुटुंबाचे वार्षिक उत्पन्न 1.2 लाख रुपये आहे, परंतु कोणती हजेरी माहिती आवश्यक आहे हे मला माहीत नाही.',
+    },
   },
   {
     icon: 'compare_arrows',
     labelKey: 'preset3Label',
-    story:
-      'I am a 65 year old farmer with a BPL card and I also pay income tax.',
+    story: {
+      en: 'I am a 65 year old farmer with a BPL card and I also pay income tax.',
+      hi: 'मेरी उम्र 65 साल है, मैं एक किसान हूँ, मेरे पास बीपीएल कार्ड है और मैं आयकर दाता भी हूँ।',
+      mr: 'माझे वय 65 आहे, मी एक शेतकरी आहे, माझ्याकडे बीपीएल कार्ड आहे आणि मी आयकर दाता देखील आहे.',
+    },
   },
   {
     icon: 'account_balance',
     labelKey: 'preset4Label',
-    story:
-      'I am a 48 year old farmer in Maharashtra. My Aadhaar is not linked to my bank account yet.',
+    story: {
+      en: 'I am a 48 year old farmer in Maharashtra. My Aadhaar is not linked to my bank account yet.',
+      hi: 'मैं महाराष्ट्र का 48 साल का किसान हूँ। मेरा आधार अभी बैंक खाते से लिंक नहीं है।',
+      mr: 'मी महाराष्ट्रातील शेतकरी आहे आणि माझे वय 48 आहे. माझे आधार अजून बँक खात्याशी जोडलेले नाही.',
+    },
   },
   {
     icon: 'location_on',
     labelKey: 'preset5Label',
-    story:
-      'I am a 20 year old OBC student from Karnataka with annual income 100000.',
+    story: {
+      en: 'I am a 20 year old OBC student from Karnataka with annual income 100000.',
+      hi: 'मैं कर्नाटक से 20 साल का OBC छात्र हूँ और मेरी सालाना आय 100000 रुपये है।',
+      mr: 'मी कर्नाटकातील OBC विद्यार्थी आहे, माझे वय 20 आहे आणि माझे वार्षिक उत्पन्न 100000 रुपये आहे.',
+    },
   },
 ];
 
@@ -49,7 +70,8 @@ export const Step1TellUs: React.FC<Step1TellUsProps> = ({
   loading,
   error,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const currentLang = normalizeLang(i18n.language);
 
   return (
     <main className="flex-1 max-w-4xl w-full mx-auto px-lg py-2xl flex flex-col gap-xl">
@@ -99,7 +121,7 @@ export const Step1TellUs: React.FC<Step1TellUsProps> = ({
               <button
                 key={item.labelKey}
                 type="button"
-                onClick={() => onChangeText(item.story)}
+                onClick={() => onChangeText(item.story[currentLang])}
                 className="inline-flex items-center gap-xs px-md py-sm rounded-full bg-surface-subtle text-on-surface border border-outline-subtle hover:border-primary hover:bg-primary-container font-body text-body-sm transition-colors duration-150"
               >
                 <span className="material-symbols-outlined text-body-md text-primary" aria-hidden="true">

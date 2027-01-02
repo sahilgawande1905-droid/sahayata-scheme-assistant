@@ -2,14 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ApiError,
+  buildReadinessDag,
   evaluateSchemes,
   getReadinessSession,
   getSessionDetail,
   listSessions,
+  updateReadinessDoc,
 } from '../api/client';
 import type {
-  CitizenProfile,
+  DocStatus,
   LanguageCode,
+  ReadinessDocStatus,
   ReadinessSessionResponse,
   RiskWarning,
   SchemeEvaluation,
@@ -21,6 +24,7 @@ import { formatFieldValue, formatPlainLanguageText, getFieldLabel } from '../uti
 interface HelperConsoleProps {
   language: LanguageCode;
   onResumeInWizard: (detail: SessionDetailResponse) => void;
+  onAuthExpired?: () => void;
 }
 
 const STATUS_PRIORITY: Record<SchemeEvaluation['status'], number> = {
@@ -30,9 +34,25 @@ const STATUS_PRIORITY: Record<SchemeEvaluation['status'], number> = {
   INELIGIBLE: 3,
 };
 
+function groupDocsByOfficePhase(
+  docs: ReadinessDocStatus[]
+): { office: string; docs: ReadinessDocStatus[] }[] {
+  const groups: { office: string; docs: ReadinessDocStatus[] }[] = [];
+  docs.forEach((doc) => {
+    const last = groups[groups.length - 1];
+    if (last && last.office === doc.issuing_office) {
+      last.docs.push(doc);
+    } else {
+      groups.push({ office: doc.issuing_office, docs: [doc] });
+    }
+  });
+  return groups;
+}
+
 export const HelperConsole: React.FC<HelperConsoleProps> = ({
   language,
   onResumeInWizard,
+  onAuthExpired,
 }) => {
   const { t, i18n } = useTranslation();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -40,13 +60,21 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
   const [detail, setDetail] = useState<SessionDetailResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessSessionResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [resolvingField, setResolvingField] = useState<string | null>(null);
+  const [generatingChecklist, setGeneratingChecklist] = useState(false);
+  const [updatingDocId, setUpdatingDocId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pendingCopyProfile, setPendingCopyProfile] =
-    useState<Partial<CitizenProfile> | null>(null);
-  const [savingCopy, setSavingCopy] = useState(false);
 
   const sessionsSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
+
+  const handlePossibleAuthError = (err: unknown): boolean => {
+    if (err instanceof ApiError && err.status === 401) {
+      onAuthExpired?.();
+      return true;
+    }
+    return false;
+  };
 
   const loadSessions = async () => {
     const seq = ++sessionsSeqRef.current;
@@ -61,6 +89,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
       }
     } catch (err) {
       if (sessionsSeqRef.current !== seq) return;
+      if (handlePossibleAuthError(err)) return;
       setError(err instanceof Error ? err.message : 'Failed to load sessions');
     } finally {
       if (sessionsSeqRef.current === seq) {
@@ -76,8 +105,33 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
     };
   }, []);
 
+  const loadSelectedCase = async (targetId: string, seq: number, isCancelled?: () => boolean) => {
+    setError(null);
+    try {
+      const d = await getSessionDetail(targetId);
+      if (isCancelled?.() || detailSeqRef.current !== seq) return;
+      setDetail(d);
+    } catch (err) {
+      if (isCancelled?.() || detailSeqRef.current !== seq) return;
+      if (handlePossibleAuthError(err)) return;
+      setDetail(null);
+      setError(err instanceof Error ? err.message : 'Failed to load session details');
+    }
+    try {
+      const r = await getReadinessSession(targetId);
+      if (isCancelled?.() || detailSeqRef.current !== seq) return;
+      setReadiness(r);
+    } catch (err) {
+      if (isCancelled?.() || detailSeqRef.current !== seq) return;
+      if (handlePossibleAuthError(err)) return;
+      setReadiness(null);
+      if (!(err instanceof ApiError && err.status === 404)) {
+        setError(err instanceof Error ? err.message : 'Failed to load readiness progress');
+      }
+    }
+  };
+
   useEffect(() => {
-    setPendingCopyProfile(null);
     if (!selectedId) {
       setDetail(null);
       setReadiness(null);
@@ -85,34 +139,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
     }
     let cancelled = false;
     const seq = ++detailSeqRef.current;
-    const fetchDetail = async () => {
-      setError(null);
-      try {
-        const d = await getSessionDetail(selectedId);
-        if (!cancelled && detailSeqRef.current === seq) {
-          setDetail(d);
-        }
-      } catch (err) {
-        if (!cancelled && detailSeqRef.current === seq) {
-          setDetail(null);
-          setError(err instanceof Error ? err.message : 'Failed to load session details');
-        }
-      }
-      try {
-        const r = await getReadinessSession(selectedId);
-        if (!cancelled && detailSeqRef.current === seq) {
-          setReadiness(r);
-        }
-      } catch (err) {
-        if (!cancelled && detailSeqRef.current === seq) {
-          setReadiness(null);
-          if (!(err instanceof ApiError && err.status === 404)) {
-            setError(err instanceof Error ? err.message : 'Failed to load readiness progress');
-          }
-        }
-      }
-    };
-    void fetchDetail();
+    void loadSelectedCase(selectedId, seq, () => cancelled);
     return () => {
       cancelled = true;
     };
@@ -121,10 +148,20 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
   const activeProfile = detail?.confirmed_profile ?? detail?.extracted_profile ?? null;
   const allEvaluations = detail?.evaluation_results ?? [];
   const conflictEvals = allEvaluations.filter((e) => e.status === 'CONFLICT');
-  const eligibleCount = allEvaluations.filter((e) => e.status === 'ELIGIBLE').length;
-  const handoutSchemes: SchemeEvaluation[] = [...allEvaluations].sort(
-    (a, b) => (STATUS_PRIORITY[a.status] ?? 9) - (STATUS_PRIORITY[b.status] ?? 9)
-  );
+  const eligibleSchemes = allEvaluations.filter((e) => e.status === 'ELIGIBLE');
+  const incompleteSchemes = allEvaluations.filter((e) => e.status === 'INCOMPLETE');
+  const ineligibleSchemes = allEvaluations.filter((e) => e.status === 'INELIGIBLE');
+
+  const actionableSchemes: SchemeEvaluation[] = [
+    ...eligibleSchemes,
+    ...conflictEvals,
+    ...incompleteSchemes,
+  ].sort((a, b) => (STATUS_PRIORITY[a.status] ?? 9) - (STATUS_PRIORITY[b.status] ?? 9));
+
+  const checklistTargetIds =
+    eligibleSchemes.length > 0
+      ? eligibleSchemes.map((e) => e.scheme_id)
+      : incompleteSchemes.map((e) => e.scheme_id);
 
   const combinedRiskWarnings: RiskWarning[] = (() => {
     const map = new Map<string, RiskWarning>();
@@ -134,6 +171,8 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
     });
     return Array.from(map.values());
   })();
+
+  const officeChecklistGroups = readiness ? groupDocsByOfficePhase(readiness.documents) : [];
 
   const formatCaseHeadline = (summary: SessionSummary): string => {
     const prof = summary.profile_summary;
@@ -160,72 +199,123 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
     id.length > 14 ? `${id.slice(0, 12)}…` : id;
 
   const handleResolveConflict = async (fieldToClear: string) => {
-    if (!detail?.confirmed_profile) return;
-    const updated = { ...detail.confirmed_profile, [fieldToClear]: null };
+    if (!detail) return;
+    const baseProfile = detail.confirmed_profile ?? detail.extracted_profile;
+    if (!baseProfile) return;
+    const updated = { ...baseProfile, [fieldToClear]: null };
+    setResolvingField(fieldToClear);
     setError(null);
-    setPendingCopyProfile(null);
     try {
-      const evalRes = await evaluateSchemes({
+      await evaluateSchemes({
         session_id: detail.session_id,
         confirmed: true,
         confirmed_profile: updated,
         language,
         mode: 'csc_operator',
+        operator_override: true,
       });
-      const nextDetail: SessionDetailResponse = {
-        ...detail,
-        confirmed_profile: updated,
-        evaluation_results: evalRes.evaluations,
-        risk_warnings: evalRes.risk_warnings,
-      };
-      setDetail(nextDetail);
-      void loadSessions();
+      const seq = ++detailSeqRef.current;
+      await Promise.all([
+        loadSelectedCase(detail.session_id, seq),
+        loadSessions(),
+      ]);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        setPendingCopyProfile(updated);
-      } else {
-        setError(err instanceof Error ? err.message : 'Failed to re-evaluate');
-      }
+      if (handlePossibleAuthError(err)) return;
+      setError(err instanceof Error ? err.message : 'Failed to re-evaluate');
+    } finally {
+      setResolvingField(null);
     }
   };
 
-  const handleSaveAsNewCopy = async () => {
-    if (!pendingCopyProfile) return;
-    const newSessionId = `csc_copy_${Date.now()}`;
-    setSavingCopy(true);
+  const handleGenerateChecklist = async () => {
+    if (!detail || checklistTargetIds.length === 0) return;
+    setGeneratingChecklist(true);
     setError(null);
     try {
-      const evalRes = await evaluateSchemes({
-        session_id: newSessionId,
-        confirmed: true,
-        confirmed_profile: pendingCopyProfile,
-        language,
-        mode: 'csc_operator',
+      await buildReadinessDag({
+        session_id: detail.session_id,
+        scheme_ids: checklistTargetIds,
+        already_held_doc_ids: detail.already_held_doc_ids ?? [],
       });
-      setPendingCopyProfile(null);
-      const res = await listSessions(25);
-      setSessions(res.sessions);
-      setSelectedId(evalRes.session_id);
-      const copiedDetail: SessionDetailResponse = {
-        session_id: evalRes.session_id,
-        mode: 'csc_operator',
-        language,
-        raw_input_text: detail?.raw_input_text ?? null,
-        extracted_profile: pendingCopyProfile,
-        confirmed_profile: pendingCopyProfile,
-        is_profile_confirmed: true,
-        evaluation_results: evalRes.evaluations,
-        risk_warnings: evalRes.risk_warnings,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        disclaimer: evalRes.disclaimer,
-      };
-      setDetail(copiedDetail);
-      setReadiness(null);
+      const r = await getReadinessSession(detail.session_id);
+      setReadiness(r);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save new case copy');
+      if (handlePossibleAuthError(err)) return;
+      setError(err instanceof Error ? err.message : 'Failed to generate checklist');
     } finally {
-      setSavingCopy(false);
+      setGeneratingChecklist(false);
+    }
+  };
+
+  const handleUpdateDocStatus = async (docId: string, nextStatus: DocStatus) => {
+    if (!detail) return;
+    setUpdatingDocId(docId);
+    setError(null);
+    try {
+      const nextCompleted = nextStatus === 'OBTAINED';
+      const res = await updateReadinessDoc(detail.session_id, docId, nextCompleted, nextStatus);
+      setReadiness((prev) => {
+        if (!prev) return prev;
+        const nextDocs = prev.documents.map((doc) =>
+          doc.doc_id === docId
+            ? {
+                ...doc,
+                status: res.status,
+                is_completed: res.is_completed,
+                updated_at: res.updated_at,
+              }
+            : doc
+        );
+        const completedCount =
+          res.completed_docs ?? nextDocs.filter((d) => d.is_completed).length;
+        const totalCount = res.total_docs ?? nextDocs.length;
+        const pct =
+          res.completion_pct ??
+          (totalCount > 0 ? Math.round((completedCount / totalCount) * 10000) / 100 : 0);
+        return {
+          ...prev,
+          completed_docs: completedCount,
+          total_docs: totalCount,
+          completion_pct: pct,
+          documents: nextDocs,
+        };
+      });
+      if (res.already_held_doc_ids) {
+        setDetail((prev) =>
+          prev ? { ...prev, already_held_doc_ids: res.already_held_doc_ids } : prev
+        );
+      }
+    } catch (err) {
+      if (handlePossibleAuthError(err)) return;
+      setError(err instanceof Error ? err.message : 'Failed to update document status');
+    } finally {
+      setUpdatingDocId(null);
+    }
+  };
+
+  const getStatusLabel = (status: DocStatus): string => {
+    switch (status) {
+      case 'OBTAINED':
+        return t('docStatusObtained');
+      case 'IN_PROGRESS':
+        return t('docStatusInProgress');
+      case 'BLOCKED':
+        return t('docStatusBlocked');
+      default:
+        return t('docStatusPending');
+    }
+  };
+
+  const getStatusStyle = (status: DocStatus): string => {
+    switch (status) {
+      case 'OBTAINED':
+        return 'bg-emerald-surface text-on-emerald-surface border-emerald-border';
+      case 'IN_PROGRESS':
+        return 'bg-amber-surface text-on-amber-surface border-amber-border';
+      case 'BLOCKED':
+        return 'bg-coral-surface text-on-coral-surface border-coral-border';
+      default:
+        return 'bg-surface-subtle text-on-surface-subtle border-outline-subtle';
     }
   };
 
@@ -253,14 +343,14 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
       {error && (
         <div
           role="alert"
-          className="p-md rounded-DEFAULT bg-coral-surface text-on-coral-surface border border-coral-border font-body text-body-sm"
+          className="p-md rounded-DEFAULT bg-coral-surface text-on-coral-surface border border-coral-border font-body text-body-sm no-print"
         >
           {error}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-lg items-start">
-        {/* Left Sidebar: Saved Citizen Cases */}
+        {/* Left Sidebar: Saved Citizen Cases with Triage Pills */}
         <aside className="bg-surface-card border border-outline-subtle rounded-lg p-md shadow-sm flex flex-col gap-sm no-print">
           <h2 className="font-title text-title-md text-on-surface px-sm py-xs">
             {t('savedCasesTitle', { count: sessions.length })}
@@ -279,6 +369,8 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
             const active = s.session_id === selectedId;
             const modeLabel = s.mode === 'csc_operator' ? t('modeHelper') : t('modeCitizen');
             const headline = formatCaseHeadline(s);
+            const conflictCount = s.conflict_count ?? 0;
+            const eligibleCount = s.eligible_count ?? 0;
             return (
               <button
                 key={s.session_id}
@@ -296,6 +388,20 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                     {s.is_profile_confirmed ? t('confirmedStatus') : t('draftStatus')}
                   </span>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-xs">
+                  {conflictCount > 0 && (
+                    <span className="px-sm py-0.5 rounded-full bg-coral-surface text-on-coral-surface border border-coral-border font-label text-label-sm">
+                      {t('triageConflictsPill', { count: conflictCount })}
+                    </span>
+                  )}
+                  {eligibleCount > 0 && (
+                    <span className="px-sm py-0.5 rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm">
+                      {t('triageEligiblePill', { count: eligibleCount })}
+                    </span>
+                  )}
+                </div>
+
                 <span className="font-body text-body-sm text-on-surface-subtle">
                   {modeLabel} • {s.language.toUpperCase()} • {s.updated_at.slice(0, 10)}
                 </span>
@@ -307,14 +413,10 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
           })}
         </aside>
 
-        {/* Main / Right Area: Mismatch Resolver + Detailed Citizen Handout */}
+        {/* Main / Right Area: In-Place Mismatch Resolver + Counter-Ready Citizen Handout */}
         <div className="min-w-0 print:col-span-full flex flex-col gap-lg">
-          {/* Detail Mismatch Resolver */}
-          <section
-            className={`bg-surface-card border border-outline-subtle rounded-lg p-lg shadow-sm flex flex-col gap-lg ${
-              conflictEvals.length === 0 ? 'no-print' : ''
-            }`}
-          >
+          {/* Detail Mismatch Resolver (Operator Workspace tool, hidden on print) */}
+          <section className="bg-surface-card border border-outline-subtle rounded-lg p-lg shadow-sm flex flex-col gap-lg no-print">
             <header className="border-b border-outline-subtle pb-md flex flex-wrap items-center justify-between gap-sm">
               <h2 className="font-headline text-headline-md text-on-surface">
                 {t('mismatchResolverTitle')}
@@ -332,34 +434,16 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
 
             {detail ? (
               <div className="flex flex-col gap-md">
-                {pendingCopyProfile && (
-                  <div
-                    role="status"
-                    className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border flex flex-col gap-sm no-print"
-                  >
-                    <p className="font-body text-body-sm">{t('lockedCaseNotice')}</p>
-                    <div>
-                      <button
-                        type="button"
-                        disabled={savingCopy}
-                        onClick={() => void handleSaveAsNewCopy()}
-                        className="px-md py-xs rounded-md bg-primary text-on-primary font-label text-label-sm hover:opacity-95 disabled:opacity-50"
-                      >
-                        {savingCopy ? t('savingNewCaseCopyBtn') : t('saveNewCaseCopyBtn')}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {conflictEvals.length === 0 ? (
                   <div className="p-md rounded-DEFAULT bg-emerald-surface text-on-emerald-surface border border-emerald-border font-body text-body-sm">
-                    {t('noConflictsMsg', { count: eligibleCount })}
+                    {t('noConflictsMsg', { count: eligibleSchemes.length })}
                   </div>
                 ) : (
                   conflictEvals.map((ev) =>
                     ev.conflicts.map((cf, i) => {
                       const labelA = getFieldLabel(cf.field_a, i18n.language);
                       const labelB = getFieldLabel(cf.field_b, i18n.language);
+                      const busy = resolvingField !== null;
                       return (
                         <div
                           key={`${ev.scheme_id}-${i}`}
@@ -378,10 +462,13 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                               </span>
                               <button
                                 type="button"
+                                disabled={busy}
                                 onClick={() => void handleResolveConflict(cf.field_b)}
-                                className="mt-xs px-sm py-xs rounded-sm bg-primary text-on-primary font-label text-label-sm no-print"
+                                className="mt-xs px-sm py-xs rounded-sm bg-primary text-on-primary font-label text-label-sm disabled:opacity-50"
                               >
-                                {t('keepField', { field: labelA })}
+                                {resolvingField === cf.field_b
+                                  ? t('resolvingConflictBtn')
+                                  : t('keepField', { field: labelA })}
                               </button>
                             </div>
                             <div className="p-sm rounded-sm bg-surface-card border border-outline-subtle flex flex-col gap-xs">
@@ -393,10 +480,13 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                               </span>
                               <button
                                 type="button"
+                                disabled={busy}
                                 onClick={() => void handleResolveConflict(cf.field_a)}
-                                className="mt-xs px-sm py-xs rounded-sm bg-surface-subtle text-on-surface border border-outline font-label text-label-sm no-print"
+                                className="mt-xs px-sm py-xs rounded-sm bg-surface-subtle text-on-surface border border-outline font-label text-label-sm disabled:opacity-50"
                               >
-                                {t('keepField', { field: labelB })}
+                                {resolvingField === cf.field_a
+                                  ? t('resolvingConflictBtn')
+                                  : t('keepField', { field: labelB })}
                               </button>
                             </div>
                           </div>
@@ -406,7 +496,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                   )
                 )}
 
-                <div className="flex justify-end no-print">
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => onResumeInWizard(detail)}
@@ -436,9 +526,9 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                       ? t('checklistProgressMsg', {
                           completed: readiness.completed_docs,
                           total: readiness.total_docs,
-                          pct: readiness.completion_pct,
+                          pct: Math.round(readiness.completion_pct),
                         })
-                      : t('matchedSchemesMsg', { count: eligibleCount })}
+                      : t('matchedSchemesMsg', { count: eligibleSchemes.length })}
                   </span>
                 )}
               </div>
@@ -458,12 +548,12 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
 
             {detail ? (
               <div className="flex flex-col gap-lg">
-                {/* Compact Citizen Profile Summary */}
+                {/* Complete 9-Field Citizen Profile Summary */}
                 <div className="flex flex-col gap-sm print-break-inside-avoid">
                   <h3 className="font-title text-title-md text-on-surface">
                     {t('profileSummaryTitle')}
                   </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-sm">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-sm">
                     {[
                       {
                         label: getFieldLabel('age', i18n.language),
@@ -473,12 +563,24 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                             : t('notSpecified'),
                       },
                       {
-                        label: getFieldLabel('state', i18n.language),
-                        value: activeProfile?.state || t('notSpecified'),
+                        label: getFieldLabel('gender', i18n.language),
+                        value: formatFieldValue(activeProfile?.gender, i18n.language),
+                      },
+                      {
+                        label: getFieldLabel('marital_status', i18n.language),
+                        value: formatFieldValue(activeProfile?.marital_status, i18n.language),
+                      },
+                      {
+                        label: getFieldLabel('occupation', i18n.language),
+                        value: formatFieldValue(activeProfile?.occupation, i18n.language),
                       },
                       {
                         label: getFieldLabel('residence_type', i18n.language),
                         value: formatFieldValue(activeProfile?.residence_type, i18n.language),
+                      },
+                      {
+                        label: getFieldLabel('state', i18n.language),
+                        value: activeProfile?.state || t('notSpecified'),
                       },
                       {
                         label: getFieldLabel('annual_income_inr', i18n.language),
@@ -488,8 +590,12 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                             : t('notSpecified'),
                       },
                       {
-                        label: getFieldLabel('occupation', i18n.language),
-                        value: formatFieldValue(activeProfile?.occupation, i18n.language),
+                        label: getFieldLabel('social_category', i18n.language),
+                        value: formatFieldValue(activeProfile?.social_category, i18n.language),
+                      },
+                      {
+                        label: getFieldLabel('bpl_card_holder', i18n.language),
+                        value: formatFieldValue(activeProfile?.bpl_card_holder, i18n.language),
                       },
                     ].map((cell) => (
                       <div
@@ -507,7 +613,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                   </div>
                 </div>
 
-                {/* Matched, Incomplete & Conflicting Schemes */}
+                {/* Actionable Schemes prominently; Ineligible tucked out of print */}
                 <div className="flex flex-col gap-sm print-break-inside-avoid">
                   <h3 className="font-title text-title-md text-on-surface">
                     {t('schemesEvaluatedTitle')}
@@ -516,51 +622,209 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                     <p className="font-body text-body-sm text-on-surface-subtle">
                       {t('noEvaluationsYet')}
                     </p>
-                  ) : handoutSchemes.length === 0 ? (
-                    <p className="font-body text-body-sm text-on-surface-subtle">
-                      {t('noChecklistSchemesNote')}
-                    </p>
                   ) : (
-                    <ul className="flex flex-col gap-sm">
-                      {handoutSchemes.map((ev) => {
-                        const badgeClass =
-                          ev.status === 'ELIGIBLE'
-                            ? 'bg-emerald-surface text-on-emerald-surface border-emerald-border'
-                            : ev.status === 'CONFLICT'
-                              ? 'bg-coral-surface text-on-coral-surface border-coral-border'
-                              : ev.status === 'INCOMPLETE'
-                                ? 'bg-amber-surface text-on-amber-surface border-amber-border'
-                                : 'bg-slate-surface text-on-slate-surface border-slate-border';
-                        const statusText =
-                          ev.status === 'ELIGIBLE'
-                            ? t('mayQualify')
-                            : ev.status === 'CONFLICT'
-                              ? t('detailsDontMatch')
-                              : ev.status === 'INCOMPLETE'
-                                ? t('needMoreInfo')
-                                : t('notEligibleYet');
-                        return (
-                          <li
-                            key={ev.scheme_id}
-                            className="p-md rounded-DEFAULT border border-outline-subtle flex flex-wrap items-center justify-between gap-sm"
+                    <>
+                      {actionableSchemes.length === 0 ? (
+                        <p className="font-body text-body-sm text-on-surface-subtle">
+                          {t('noActionableSchemesMsg')}
+                        </p>
+                      ) : (
+                        <ul className="flex flex-col gap-sm">
+                          {actionableSchemes.map((ev) => {
+                            const badgeClass =
+                              ev.status === 'ELIGIBLE'
+                                ? 'bg-emerald-surface text-on-emerald-surface border-emerald-border'
+                                : ev.status === 'CONFLICT'
+                                  ? 'bg-coral-surface text-on-coral-surface border-coral-border'
+                                  : 'bg-amber-surface text-on-amber-surface border-amber-border';
+                            const statusText =
+                              ev.status === 'ELIGIBLE'
+                                ? t('mayQualify')
+                                : ev.status === 'CONFLICT'
+                                  ? t('detailsDontMatch')
+                                  : t('needMoreInfo');
+                            return (
+                              <li
+                                key={ev.scheme_id}
+                                className="p-md rounded-DEFAULT border border-outline-subtle flex flex-wrap items-center justify-between gap-sm"
+                              >
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="font-title text-title-md text-on-surface">
+                                    {ev.scheme_name}
+                                  </span>
+                                  <span className="font-body text-body-sm text-on-surface-subtle">
+                                    {formatPlainLanguageText(
+                                      ev.plain_language_summary,
+                                      i18n.language
+                                    )}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`shrink-0 px-md py-xs rounded-full border font-label text-label-sm ${badgeClass}`}
+                                >
+                                  {statusText}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+
+                      {ineligibleSchemes.length > 0 && (
+                        <details className="no-print print:hidden border border-outline-subtle rounded-DEFAULT bg-surface-subtle p-md">
+                          <summary className="cursor-pointer font-label text-label-md text-on-surface-subtle hover:text-on-surface">
+                            {t('otherCheckedSchemesToggle', {
+                              count: ineligibleSchemes.length,
+                            })}
+                          </summary>
+                          <ul className="mt-md flex flex-col gap-sm">
+                            {ineligibleSchemes.map((ev) => (
+                              <li
+                                key={ev.scheme_id}
+                                className="p-md rounded-DEFAULT bg-surface-card border border-slate-border flex flex-wrap items-center justify-between gap-sm"
+                              >
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="font-title text-title-sm text-on-surface">
+                                    {ev.scheme_name}
+                                  </span>
+                                  <span className="font-body text-body-sm text-on-surface-subtle">
+                                    {formatPlainLanguageText(
+                                      ev.plain_language_summary,
+                                      i18n.language
+                                    )}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 px-md py-xs rounded-full border bg-slate-surface text-on-slate-surface border-slate-border font-label text-label-sm">
+                                  {t('notEligibleYet')}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Embedded Office-by-Office Document Checklist */}
+                <div className="flex flex-col gap-sm print-break-inside-avoid">
+                  <div className="flex flex-wrap items-center justify-between gap-sm">
+                    <h3 className="font-title text-title-md text-on-surface">
+                      {t('officeChecklistSectionTitle')}
+                    </h3>
+                    {readiness && (
+                      <span className="font-label text-label-sm text-on-surface-subtle tabular-nums">
+                        {readiness.completed_docs}/{readiness.total_docs} (
+                        {Math.round(readiness.completion_pct)}%)
+                      </span>
+                    )}
+                  </div>
+
+                  {readiness && readiness.documents.length > 0 ? (
+                    <div className="flex flex-col gap-md">
+                      <div
+                        className="w-full h-2.5 rounded-full bg-surface-subtle border border-outline-subtle overflow-hidden"
+                        role="progressbar"
+                        aria-label={t('checklistProgressBarAria')}
+                        aria-valuenow={Math.round(readiness.completion_pct)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className="h-full bg-emerald transition-all duration-150"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, readiness.completion_pct))}%`,
+                          }}
+                        />
+                      </div>
+
+                      <div className="flex flex-col gap-md">
+                        {officeChecklistGroups.map((group, idx) => (
+                          <div
+                            key={`${group.office}-${idx}`}
+                            className="p-md rounded-DEFAULT border border-outline-subtle flex flex-col gap-sm print-break-inside-avoid"
                           >
-                            <div className="flex flex-col gap-0.5">
-                              <span className="font-title text-title-md text-on-surface">
-                                {ev.scheme_name}
+                            <div className="flex flex-wrap items-center justify-between gap-sm border-b border-outline-subtle pb-xs">
+                              <span className="font-title text-title-sm text-primary">
+                                {group.office}
                               </span>
-                              <span className="font-body text-body-sm text-on-surface-subtle">
-                                {formatPlainLanguageText(ev.plain_language_summary, i18n.language)}
+                              <span className="font-body text-label-sm text-on-surface-muted">
+                                {t('officeDocsCount', { count: group.docs.length })}
                               </span>
                             </div>
-                            <span
-                              className={`shrink-0 px-md py-xs rounded-full border font-label text-label-sm ${badgeClass}`}
-                            >
-                              {statusText}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
+
+                            <ul className="flex flex-col gap-xs">
+                              {group.docs.map((doc) => (
+                                <li
+                                  key={doc.doc_id}
+                                  className="py-xs flex flex-wrap items-center justify-between gap-sm"
+                                >
+                                  <div className="flex flex-col">
+                                    <span className="font-body text-body-md text-on-surface">
+                                      {doc.name}
+                                    </span>
+                                    <span className="font-body text-label-sm text-on-surface-muted tabular-nums">
+                                      {t('waitDaysShort', { days: doc.avg_wait_days })}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center gap-xs shrink-0">
+                                    <select
+                                      aria-label={`${doc.name} ${t('docStatusLabel')}`}
+                                      disabled={updatingDocId === doc.doc_id}
+                                      value={doc.status}
+                                      onChange={(e) =>
+                                        void handleUpdateDocStatus(
+                                          doc.doc_id,
+                                          e.target.value as DocStatus
+                                        )
+                                      }
+                                      className={`no-print px-sm py-xs rounded-full border font-label text-label-sm focus:outline-none focus:ring-2 focus:ring-primary-container disabled:opacity-50 ${getStatusStyle(
+                                        doc.status
+                                      )}`}
+                                    >
+                                      <option value="PENDING">{t('docStatusPending')}</option>
+                                      <option value="IN_PROGRESS">
+                                        {t('docStatusInProgress')}
+                                      </option>
+                                      <option value="OBTAINED">{t('docStatusObtained')}</option>
+                                      <option value="BLOCKED">{t('docStatusBlocked')}</option>
+                                    </select>
+                                    <span
+                                      className={`hidden print:inline-flex px-sm py-xs rounded-full border font-label text-label-sm ${getStatusStyle(
+                                        doc.status
+                                      )}`}
+                                    >
+                                      {getStatusLabel(doc.status)}
+                                    </span>
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : checklistTargetIds.length > 0 ? (
+                    <div className="p-md rounded-DEFAULT bg-surface-subtle border border-outline-subtle flex flex-wrap items-center justify-between gap-md no-print">
+                      <p className="font-body text-body-sm text-on-surface-subtle">
+                        {t('noChecklistYetPrompt')}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={generatingChecklist}
+                        onClick={() => void handleGenerateChecklist()}
+                        className="px-md py-sm rounded-md bg-primary text-on-primary font-label text-label-sm hover:opacity-95 disabled:opacity-50"
+                      >
+                        {generatingChecklist
+                          ? t('generatingChecklistBtn')
+                          : t('generateChecklistBtn')}
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="font-body text-body-sm text-on-surface-subtle">
+                      {t('noChecklistForIneligibleMsg')}
+                    </p>
                   )}
                 </div>
 

@@ -3,23 +3,92 @@ import type {
   BenchmarkResponse,
   CitizenProfile,
   DocStatus,
+  DraftSessionUpdateRequest,
+  EvaluateRequest,
   EvaluateResponse,
   IntakeExtractResponse,
   LanguageCode,
+  OperatorLoginResponse,
+  OperatorMeResponse,
   ReadinessDagResponse,
   ReadinessSessionResponse,
+  ReadinessUpdateResponse,
   SessionDetailResponse,
   SessionSummary,
 } from '../types/api';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 const TOKEN_PREFIX = 'sahayata_token_';
+const OPERATOR_TOKEN_KEY = 'sahayata_operator_token';
+const OPERATOR_WIZARD_SESSIONS_KEY = 'sahayata_operator_wizard_sessions';
 const REQUEST_TIMEOUT_MS = 20_000;
+
+export function getOperatorToken(): string | null {
+  try {
+    return sessionStorage.getItem(OPERATOR_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setOperatorToken(token: string): void {
+  try {
+    sessionStorage.setItem(OPERATOR_TOKEN_KEY, token);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function clearOperatorToken(): void {
+  try {
+    sessionStorage.removeItem(OPERATOR_TOKEN_KEY);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+function recordOperatorWizardSession(sessionId: string): void {
+  try {
+    const raw = sessionStorage.getItem(OPERATOR_WIZARD_SESSIONS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    const list = Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === 'string')
+      : [];
+    if (!list.includes(sessionId)) {
+      list.push(sessionId);
+      sessionStorage.setItem(OPERATOR_WIZARD_SESSIONS_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function clearOperatorSessionTokens(): void {
+  try {
+    const raw = sessionStorage.getItem(OPERATOR_WIZARD_SESSIONS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    if (Array.isArray(parsed)) {
+      parsed.forEach((sid) => {
+        if (typeof sid === 'string' && sid) {
+          sessionStorage.removeItem(`${TOKEN_PREFIX}${sid}`);
+          localStorage.removeItem(`${TOKEN_PREFIX}${sid}`);
+        }
+      });
+    }
+    sessionStorage.removeItem(OPERATOR_WIZARD_SESSIONS_KEY);
+  } catch {
+    // ignore storage restrictions
+  }
+}
 
 function getSessionToken(sessionId?: string | null): string | null {
   if (!sessionId) return null;
   const key = `${TOKEN_PREFIX}${sessionId}`;
+  const isOperator = Boolean(getOperatorToken());
   try {
+    if (isOperator) {
+      return sessionStorage.getItem(key);
+    }
     return localStorage.getItem(key) ?? sessionStorage.getItem(key);
   } catch {
     try {
@@ -32,8 +101,14 @@ function getSessionToken(sessionId?: string | null): string | null {
 
 function saveSessionToken(sessionId: string | undefined, token: string | null): void {
   if (!sessionId || !token) return;
+  const key = `${TOKEN_PREFIX}${sessionId}`;
   try {
-    localStorage.setItem(`${TOKEN_PREFIX}${sessionId}`, token);
+    if (getOperatorToken()) {
+      sessionStorage.setItem(key, token);
+      recordOperatorWizardSession(sessionId);
+    } else {
+      localStorage.setItem(key, token);
+    }
   } catch {
     // ignore storage quota/privacy restrictions
   }
@@ -54,6 +129,7 @@ async function requestJson<T>(
   sessionIdForToken?: string | null
 ): Promise<T> {
   const token = getSessionToken(sessionIdForToken);
+  const operatorToken = path === '/api/operator/login' ? null : getOperatorToken();
   const controller = new AbortController();
   const externalSignal = init?.signal;
   let timedOut = false;
@@ -77,6 +153,7 @@ async function requestJson<T>(
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
+        ...(operatorToken ? { Authorization: `Bearer ${operatorToken}` } : {}),
         ...(token ? { 'X-Session-Token': token } : {}),
         ...(init?.headers ?? {}),
       },
@@ -128,14 +205,7 @@ export function extractIntake(payload: {
   );
 }
 
-export function evaluateSchemes(payload: {
-  session_id: string;
-  confirmed: boolean;
-  confirmed_profile: Partial<CitizenProfile>;
-  scheme_ids?: string[] | null;
-  language: LanguageCode;
-  mode: AppMode;
-}): Promise<EvaluateResponse> {
+export function evaluateSchemes(payload: EvaluateRequest): Promise<EvaluateResponse> {
   return requestJson<EvaluateResponse>(
     '/api/evaluate',
     {
@@ -174,8 +244,8 @@ export function updateReadinessDoc(
   docId: string,
   isCompleted: boolean,
   status?: DocStatus
-): Promise<{ session_id: string; doc_id: string; status: DocStatus; is_completed: boolean; updated_at: string }> {
-  return requestJson(
+): Promise<ReadinessUpdateResponse> {
+  return requestJson<ReadinessUpdateResponse>(
     `/api/readiness/${encodeURIComponent(sessionId)}/${encodeURIComponent(docId)}`,
     {
       method: 'PATCH',
@@ -192,7 +262,37 @@ export function listSessions(limit = 25): Promise<{ sessions: SessionSummary[]; 
 }
 
 export function getSessionDetail(sessionId: string): Promise<SessionDetailResponse> {
-  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}`);
+  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}`, undefined, sessionId);
+}
+
+export function patchSessionDraft(
+  sessionId: string,
+  payload: DraftSessionUpdateRequest
+): Promise<SessionDetailResponse> {
+  return requestJson<SessionDetailResponse>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/draft`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+    sessionId
+  );
+}
+
+export async function operatorLogin(
+  operatorId: string,
+  passcode: string
+): Promise<OperatorLoginResponse> {
+  const res = await requestJson<OperatorLoginResponse>('/api/operator/login', {
+    method: 'POST',
+    body: JSON.stringify({ operator_id: operatorId, passcode }),
+  });
+  setOperatorToken(res.access_token);
+  return res;
+}
+
+export function operatorMe(): Promise<OperatorMeResponse> {
+  return requestJson<OperatorMeResponse>('/api/operator/me');
 }
 
 export function getBenchmark(run = false): Promise<BenchmarkResponse> {

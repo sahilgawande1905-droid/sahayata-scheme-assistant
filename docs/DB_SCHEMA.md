@@ -7,7 +7,7 @@ JSON columns are stored as `TEXT` containing valid JSON strings.
 ---
 
 ## 1. `schemes`
-Stores dated synthetic welfare schemes (modeled on `myScheme` guidelines) and their deterministic rule clauses.
+Stores dated welfare scheme rule snapshots (`source_label`: `"Modeled on public myScheme eligibility guidelines (local rule snapshot)"`) and their deterministic rule clauses.
 
 ```sql
 CREATE TABLE IF NOT EXISTS schemes (
@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS documents_dag (
 ---
 
 ## 3. `citizen_sessions`
-Stores synthetic/prototype intake sessions, draft vs. confirmed profiles, ownership tokens, and evaluation outputs. **Zero real citizen PII** (`raw_input_text` is scrubbed via `redact_pii()` before storage).
+Stores local citizen and assisted operator sessions, draft vs. confirmed profiles, ownership tokens, intake/risk metadata, and evaluation outputs. **Zero real citizen PII** (`raw_input_text` is scrubbed via `redact_pii()` before storage). Columns added via idempotent `_ensure_column` migrations on existing DBs are included in the schema DDL.
 
 ```sql
 CREATE TABLE IF NOT EXISTS citizen_sessions (
@@ -58,10 +58,13 @@ CREATE TABLE IF NOT EXISTS citizen_sessions (
     mode TEXT NOT NULL DEFAULT 'citizen',  -- 'citizen' | 'csc_operator'
     language TEXT NOT NULL DEFAULT 'en',   -- 'en' | 'hi' | 'mr'
     raw_input_text TEXT,
-    extracted_profile_json TEXT,           -- Draft JSON from AI extraction / fallback
+    extracted_profile_json TEXT,           -- Draft JSON from AI extraction / fallback / draft PATCH
     confirmed_profile_json TEXT,           -- Human-confirmed JSON after Review Gate
     is_profile_confirmed INTEGER NOT NULL DEFAULT 0, -- 1 = confirmed by user/operator, 0 = draft
     evaluation_results_json TEXT,          -- Deterministic 4-state evaluation output JSON
+    intake_meta_json TEXT,                 -- JSON object: {missing_fields, follow_up_questions, contradictions, ai_mode}
+    risk_warnings_json TEXT,               -- JSON array of pre-submission risk warnings
+    already_held_doc_ids_json TEXT,        -- JSON array of doc_id strings kept in sync with readiness_tracker
     session_token TEXT,                    -- Per-session ownership token (added via _ensure_column migration)
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -72,8 +75,8 @@ CREATE TABLE IF NOT EXISTS citizen_sessions (
 
 ## 4. `readiness_tracker`
 Tracks per-session 4-state document acquisition status (`PENDING`, `IN_PROGRESS`, `OBTAINED`, `BLOCKED`) across selected schemes.
-- Calling `POST /api/readiness/dag` verifies `X-Session-Token` (`403` on mismatch) if `citizen_sessions.session_token` is already set, or inserts/updates `citizen_sessions` with `is_profile_confirmed = 0` and a newly minted `session_token` returned in the `X-Session-Token` response header. Existing `status` and `is_completed` values in `readiness_tracker` are preserved across checklist refreshes and `already_held_doc_ids` recalculations (`ON CONFLICT(session_id, doc_id) DO UPDATE SET selected_scheme_ids_json = ...`).
-- Calling `PATCH /api/readiness/{session_id}/{doc_id}` persists `status` (`PENDING`, `IN_PROGRESS`, `OBTAINED`, or `BLOCKED`) and sets `is_completed = 1` when `status == 'OBTAINED'` (`0` otherwise); `GET /api/readiness/{session_id}` restores all 4 statuses topologically.
+- Calling `POST /api/readiness/dag` authorizes via `csc_operator` Bearer token OR `X-Session-Token` (`403` on mismatch) if `citizen_sessions.session_token` is already set, or inserts/updates `citizen_sessions` with `is_profile_confirmed = 0` and a newly minted `session_token` returned in the `X-Session-Token` response header. Docs in `already_held_doc_ids` are upserted with `status = 'OBTAINED', is_completed = 1`; docs removed from `already_held_doc_ids` relative to `citizen_sessions.already_held_doc_ids_json` are reset to `PENDING` (`is_completed = 0`); other tracked statuses (`IN_PROGRESS`, `OBTAINED`, `BLOCKED`) are preserved (`ON CONFLICT(session_id, doc_id) DO UPDATE SET selected_scheme_ids_json = ...`).
+- Calling `PATCH /api/readiness/{session_id}/{doc_id}` persists `status` (`PENDING`, `IN_PROGRESS`, `OBTAINED`, or `BLOCKED`), sets `is_completed = 1` when `status == 'OBTAINED'` (`0` otherwise), synchronizes `citizen_sessions.already_held_doc_ids_json`, and returns recalculated completion and DAG wait metrics; `GET /api/readiness/{session_id}` restores all 4 statuses topologically (requiring `csc_operator` Bearer OR `X-Session-Token`).
 
 ```sql
 CREATE TABLE IF NOT EXISTS readiness_tracker (
@@ -93,7 +96,7 @@ CREATE TABLE IF NOT EXISTS readiness_tracker (
 ---
 
 ## 5. `synthetic_application_records`
-Stores the 3 separate synthetic pre-submission application risk records (`APP_REC_CLEAN`, `APP_REC_08`, `APP_REC_09`) modeling clean records, unseeded Aadhaar, dormant bank accounts, expired certificates, and demographic mismatches independently of citizen profiles, selectable via Step 2's optional mock validation dropdown.
+Stores the 3 backend test/seed pre-submission application risk fixture records (`APP_REC_CLEAN`, `APP_REC_08`, `APP_REC_09`) referenced by `CitizenProfileStrict.application_record_id` in API calls and benchmark/compliance tests (not exposed in the citizen Step 2 UI).
 
 ```sql
 CREATE TABLE IF NOT EXISTS synthetic_application_records (
@@ -123,6 +126,7 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     accuracy_pct REAL NOT NULL,
     results_json TEXT NOT NULL,            -- JSON object with KPIs and per-persona expected vs. actual 4-state results
     triggered_by TEXT NOT NULL DEFAULT 'api', -- 'api' | 'cli' | 'ci'
+    benchmark_version TEXT,                -- Deterministic hash of seeded schemes, docs & personas for cache invalidation
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 ```

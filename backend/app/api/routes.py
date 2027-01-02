@@ -2,17 +2,28 @@ import json
 import re
 import secrets
 import uuid
-from typing import Annotated
-from fastapi import APIRouter, Header, HTTPException, Path, Query, Response
+from typing import Annotated, Any
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 
+from app.core.auth import (
+    TOKEN_TTL_SECONDS,
+    create_operator_token,
+    get_optional_operator,
+    require_operator,
+    verify_operator_credentials,
+)
 from app.core.config import MANDATORY_DISCLAIMER
 from app.db.database import get_connection
 from app.schemas.contracts import (
     BenchmarkResponse,
+    DraftSessionUpdateRequest,
     EvaluateRequest,
     EvaluateResponse,
     IntakeExtractRequest,
     IntakeExtractResponse,
+    OperatorLoginRequest,
+    OperatorLoginResponse,
+    OperatorMeResponse,
     ReadinessDagRequest,
     ReadinessDagResponse,
     ReadinessSessionResponse,
@@ -21,7 +32,7 @@ from app.schemas.contracts import (
     SessionDetailResponse,
     SessionListResponse,
 )
-from app.services.ai_intake import redact_pii, run_intake_pipeline, translate_verdicts
+from app.services.ai_intake import CORE_PROFILE_FIELDS, redact_pii, run_intake_pipeline, translate_verdicts
 from app.services.benchmark_runner import (
     classify_outcome_category,
     compute_benchmark_version,
@@ -37,8 +48,76 @@ _SESSION_ID_PATH = Annotated[str, Path(min_length=2, max_length=64, pattern=r"^[
 _DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}$")
 
 
+def _ensure_valid_operator_header(request: Request) -> dict[str, Any] | None:
+    """Return decoded operator payload if present; raise 401 if a Bearer token is invalid or expired."""
+    operator = get_optional_operator(request)
+    if operator is not None:
+        return operator
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    if auth_header:
+        scheme = auth_header.split(None, 1)[0].lower()
+        if scheme == "bearer":
+            raise HTTPException(
+                status_code=401,
+                detail="Operator session expired or invalid.",
+            )
+    return None
+
+
+def _authorize_session_access(
+    request: Request,
+    existing_token: str | None,
+    *,
+    missing_status: int = 401,
+) -> tuple[str, dict[str, Any] | None]:
+    """Authorize either an authenticated CSC operator or the citizen holding X-Session-Token."""
+    operator = _ensure_valid_operator_header(request)
+    if operator is not None:
+        return ("operator", operator)
+
+    auth_header = request.headers.get("Authorization")
+    x_session_token = request.headers.get("X-Session-Token")
+    if existing_token and x_session_token and secrets.compare_digest(existing_token, x_session_token):
+        return ("citizen", None)
+
+    if auth_header is None and x_session_token is None:
+        raise HTTPException(
+            status_code=missing_status,
+            detail="Authentication or session token required.",
+        )
+
+    raise HTTPException(
+        status_code=403,
+        detail="Invalid session token or insufficient permissions.",
+    )
+
+
+@router.post("/operator/login", response_model=OperatorLoginResponse)
+def operator_login(payload: OperatorLoginRequest) -> OperatorLoginResponse:
+    if not verify_operator_credentials(payload.operator_id, payload.passcode):
+        raise HTTPException(status_code=401, detail="Invalid operator credentials")
+    canonical_id = payload.operator_id.strip()
+    token = create_operator_token(canonical_id, ttl_seconds=TOKEN_TTL_SECONDS)
+    return OperatorLoginResponse(
+        access_token=token,
+        token_type="bearer",
+        operator_id=canonical_id,
+        role="csc_operator",
+        expires_in=TOKEN_TTL_SECONDS,
+    )
+
+
+@router.get("/operator/me", response_model=OperatorMeResponse)
+def operator_me(operator: dict = Depends(require_operator)) -> OperatorMeResponse:
+    return OperatorMeResponse(
+        operator_id=str(operator["sub"]),
+        role=str(operator["role"]),
+    )
+
+
 @router.post("/intake/extract", response_model=IntakeExtractResponse)
 async def intake_extract(
+    request: Request,
     payload: IntakeExtractRequest,
     response: Response,
     x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
@@ -47,6 +126,10 @@ async def intake_extract(
     Runs the LangGraph + PydanticAI intake pipeline with automatic deterministic
     fallback on missing key, timeout (>15s), or API/network error.
     """
+    operator = _ensure_valid_operator_header(request)
+    is_operator = operator is not None
+    effective_mode = "csc_operator" if is_operator else "citizen"
+
     session_id = payload.session_id or f"sess_{uuid.uuid4().hex[:10]}"
     existing_dict = payload.existing_profile.model_dump(exclude_unset=True)
     sanitized_raw_text = redact_pii(payload.raw_text)
@@ -58,21 +141,17 @@ async def intake_extract(
             (session_id,),
         ).fetchone()
         existing_token = existing_row["session_token"] if existing_row is not None else None
+        if existing_row is not None:
+            _authorize_session_access(request, existing_token, missing_status=403)
+            if existing_row["is_profile_confirmed"] == 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Confirmed session cannot be re-extracted; start a new draft session.",
+                )
         token_matches = bool(
             existing_token
             and x_session_token
             and secrets.compare_digest(existing_token, x_session_token)
-        )
-        if existing_row is not None and existing_row["is_profile_confirmed"] == 1 and not token_matches:
-            raise HTTPException(
-                status_code=403,
-                detail="Confirmed session cannot be overwritten without ownership token.",
-            )
-
-        is_unauth_existing_draft = bool(
-            existing_row is not None
-            and existing_token
-            and not token_matches
         )
         session_token = existing_token if existing_token else secrets.token_urlsafe(24)
     finally:
@@ -91,55 +170,50 @@ async def intake_extract(
         "ai_mode": result["ai_mode"],
     }
 
-    if not is_unauth_existing_draft:
-        conn = get_connection()
-        try:
-            cur = conn.execute(
-                """
-                INSERT INTO citizen_sessions (
-                    session_id, mode, language, raw_input_text, extracted_profile_json,
-                    is_profile_confirmed, session_token, intake_meta_json
-                ) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-                ON CONFLICT(session_id) DO UPDATE SET
-                    mode = excluded.mode,
-                    language = excluded.language,
-                    raw_input_text = excluded.raw_input_text,
-                    extracted_profile_json = excluded.extracted_profile_json,
-                    is_profile_confirmed = 0,
-                    intake_meta_json = excluded.intake_meta_json,
-                    session_token = COALESCE(citizen_sessions.session_token, excluded.session_token),
-                    updated_at = datetime('now')
-                WHERE citizen_sessions.is_profile_confirmed = 0
-                  AND (
-                      citizen_sessions.session_token IS NULL
-                      OR citizen_sessions.session_token = excluded.session_token
-                  )
-                """,
-                (
-                    session_id,
-                    payload.mode,
-                    payload.language,
-                    sanitized_raw_text,
-                    json.dumps(result["extracted_profile"]),
-                    session_token,
-                    json.dumps(intake_meta),
-                ),
+    conn = get_connection()
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO citizen_sessions (
+                session_id, mode, language, raw_input_text, extracted_profile_json,
+                is_profile_confirmed, session_token, intake_meta_json
+            ) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                mode = excluded.mode,
+                language = excluded.language,
+                raw_input_text = excluded.raw_input_text,
+                extracted_profile_json = excluded.extracted_profile_json,
+                is_profile_confirmed = 0,
+                intake_meta_json = excluded.intake_meta_json,
+                session_token = COALESCE(citizen_sessions.session_token, excluded.session_token),
+                updated_at = datetime('now')
+            WHERE citizen_sessions.is_profile_confirmed = 0
+            """,
+            (
+                session_id,
+                effective_mode,
+                payload.language,
+                sanitized_raw_text,
+                json.dumps(result["extracted_profile"]),
+                session_token,
+                json.dumps(intake_meta),
+            ),
+        )
+        if cur.rowcount == 0:
+            conn.rollback()
+            raise HTTPException(
+                status_code=403,
+                detail="Confirmed session cannot be overwritten without ownership token.",
             )
-            if cur.rowcount == 0:
-                conn.rollback()
-                raise HTTPException(
-                    status_code=403,
-                    detail="Confirmed session cannot be overwritten without ownership token.",
-                )
-            conn.commit()
-        finally:
-            conn.close()
+        conn.commit()
+    finally:
+        conn.close()
 
-    if not is_unauth_existing_draft:
+    if existing_token is None or token_matches:
         response.headers["X-Session-Token"] = session_token
     return IntakeExtractResponse(
         session_id=session_id,
-        mode=payload.mode,
+        mode=effective_mode,
         extracted_profile=result["extracted_profile"],
         missing_fields=result["missing_fields"],
         follow_up_questions=result["follow_up_questions"],
@@ -152,6 +226,7 @@ async def intake_extract(
 
 @router.post("/evaluate", response_model=EvaluateResponse)
 async def evaluate(
+    request: Request,
     payload: EvaluateRequest,
     response: Response,
     x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
@@ -162,6 +237,9 @@ async def evaluate(
             detail="Profile must be explicitly confirmed by the user (confirmed=true) before evaluation.",
         )
 
+    operator = _ensure_valid_operator_header(request)
+    is_operator = operator is not None
+    effective_mode = "csc_operator" if is_operator else "citizen"
     confirmed_dict = payload.confirmed_profile.model_dump()
     conn = get_connection()
     try:
@@ -182,17 +260,26 @@ async def evaluate(
                     if existing_row["confirmed_profile_json"]
                     else None
                 )
-                if not token_ok and existing_confirmed != confirmed_dict:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Confirmed session profile cannot be overwritten without ownership token.",
-                    )
-                if existing_token and not token_ok:
-                    raise HTTPException(
-                        status_code=403,
-                        detail="Session token required or invalid for evaluation.",
-                    )
-            elif existing_token and not token_ok:
+                if is_operator:
+                    if existing_confirmed != confirmed_dict and not payload.operator_override:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Confirmed session profile requires operator_override=true to modify.",
+                        )
+                else:
+                    if existing_confirmed != confirmed_dict and (
+                        not token_ok or payload.operator_override
+                    ):
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Confirmed session profile cannot be overwritten without ownership token.",
+                        )
+                    if not token_ok:
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Session token required or invalid for evaluation.",
+                        )
+            elif not is_operator and not token_ok:
                 raise HTTPException(
                     status_code=403,
                     detail="Session token required or invalid for draft evaluation.",
@@ -234,7 +321,7 @@ async def evaluate(
             """,
             (
                 payload.session_id,
-                payload.mode,
+                effective_mode,
                 payload.language,
                 json.dumps(confirmed_dict),
                 json.dumps(evaluations),
@@ -250,7 +337,7 @@ async def evaluate(
         response.headers["X-Session-Token"] = session_token
     return EvaluateResponse(
         session_id=payload.session_id,
-        mode=payload.mode,
+        mode=effective_mode,
         evaluations=evaluations,
         risk_warnings=risks,
         ai_mode=ai_mode,
@@ -260,33 +347,42 @@ async def evaluate(
 
 @router.post("/readiness/dag", response_model=ReadinessDagResponse)
 def readiness_dag(
+    request: Request,
     payload: ReadinessDagRequest,
     response: Response,
     x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
 ) -> ReadinessDagResponse:
+    _ensure_valid_operator_header(request)
     conn = get_connection()
     try:
         sess_row = conn.execute(
-            "SELECT session_token FROM citizen_sessions WHERE session_id = ?",
+            "SELECT session_token, already_held_doc_ids_json FROM citizen_sessions WHERE session_id = ?",
             (payload.session_id,),
         ).fetchone()
         existing_token = sess_row["session_token"] if sess_row is not None else None
-        if existing_token:
-            token_ok = bool(x_session_token) and secrets.compare_digest(existing_token, x_session_token)
-            if not token_ok:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Session token required or invalid for readiness checklist.",
-                )
-            session_token = existing_token
+        if sess_row is not None:
+            _authorize_session_access(request, existing_token, missing_status=403)
+            session_token = existing_token if existing_token else secrets.token_urlsafe(24)
         else:
             session_token = secrets.token_urlsafe(24)
+
+        has_explicit_held = "already_held_doc_ids" in payload.model_fields_set
+        prev_held_list = (
+            json.loads(sess_row["already_held_doc_ids_json"])
+            if (sess_row is not None and sess_row["already_held_doc_ids_json"])
+            else []
+        )
+        prev_held_set = set(prev_held_list)
+        new_held_set = set(payload.already_held_doc_ids)
+        unheld_set = (prev_held_set - new_held_set) if has_explicit_held else set()
 
         existing_rows = conn.execute(
             "SELECT doc_id, status FROM readiness_tracker WHERE session_id = ?",
             (payload.session_id,),
         ).fetchall()
         existing_statuses = {r["doc_id"]: r["status"] for r in existing_rows}
+        for d_id in unheld_set:
+            existing_statuses[d_id] = "PENDING"
 
         try:
             dag_result = build_readiness_dag(
@@ -298,7 +394,12 @@ def readiness_dag(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        held_json = json.dumps(payload.already_held_doc_ids)
+        effective_held_list = (
+            list(dict.fromkeys(payload.already_held_doc_ids))
+            if has_explicit_held
+            else (prev_held_list if sess_row is not None else [])
+        )
+        held_json = json.dumps(effective_held_list)
         try:
             if sess_row is None:
                 conn.execute(
@@ -337,26 +438,59 @@ def readiness_dag(
             for node in dag_result["dag_nodes"]:
                 doc_id = node["doc_id"]
                 tracker_id = f"trk_{payload.session_id}_{doc_id}"
-                doc_status = node.get("status", "PENDING")
-                is_comp = 1 if doc_status == "OBTAINED" else 0
-                conn.execute(
-                    """
-                    INSERT INTO readiness_tracker (
-                        tracker_id, session_id, doc_id, status, is_completed, selected_scheme_ids_json
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(session_id, doc_id) DO UPDATE SET
-                        selected_scheme_ids_json = excluded.selected_scheme_ids_json,
-                        updated_at = datetime('now')
-                    """,
-                    (
-                        tracker_id,
-                        payload.session_id,
-                        doc_id,
-                        doc_status,
-                        is_comp,
-                        json.dumps(node.get("required_by_schemes", [])),
-                    ),
-                )
+                if doc_id in new_held_set:
+                    doc_status = "OBTAINED"
+                    is_comp = 1
+                    should_sync_status = True
+                elif doc_id in unheld_set:
+                    doc_status = "PENDING"
+                    is_comp = 0
+                    should_sync_status = True
+                else:
+                    doc_status = node.get("status", "PENDING")
+                    is_comp = 1 if doc_status == "OBTAINED" else 0
+                    should_sync_status = False
+
+                if should_sync_status:
+                    conn.execute(
+                        """
+                        INSERT INTO readiness_tracker (
+                            tracker_id, session_id, doc_id, status, is_completed, selected_scheme_ids_json
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(session_id, doc_id) DO UPDATE SET
+                            status = excluded.status,
+                            is_completed = excluded.is_completed,
+                            selected_scheme_ids_json = excluded.selected_scheme_ids_json,
+                            updated_at = datetime('now')
+                        """,
+                        (
+                            tracker_id,
+                            payload.session_id,
+                            doc_id,
+                            doc_status,
+                            is_comp,
+                            json.dumps(node.get("required_by_schemes", [])),
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO readiness_tracker (
+                            tracker_id, session_id, doc_id, status, is_completed, selected_scheme_ids_json
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(session_id, doc_id) DO UPDATE SET
+                            selected_scheme_ids_json = excluded.selected_scheme_ids_json,
+                            updated_at = datetime('now')
+                        """,
+                        (
+                            tracker_id,
+                            payload.session_id,
+                            doc_id,
+                            doc_status,
+                            is_comp,
+                            json.dumps(node.get("required_by_schemes", [])),
+                        ),
+                    )
             conn.commit()
         except Exception:
             conn.rollback()
@@ -364,7 +498,10 @@ def readiness_dag(
     finally:
         conn.close()
 
-    response.headers["X-Session-Token"] = session_token
+    if not existing_token or (
+        x_session_token and secrets.compare_digest(existing_token, x_session_token)
+    ):
+        response.headers["X-Session-Token"] = session_token
     return ReadinessDagResponse(
         session_id=payload.session_id,
         **dag_result,
@@ -373,7 +510,10 @@ def readiness_dag(
 
 
 @router.get("/sessions", response_model=SessionListResponse)
-def list_sessions(limit: int = Query(default=25, ge=1, le=100)) -> SessionListResponse:
+def list_sessions(
+    limit: int = Query(default=25, ge=1, le=100),
+    _operator: dict = Depends(require_operator),
+) -> SessionListResponse:
     conn = get_connection()
     try:
         rows = conn.execute(
@@ -428,20 +568,7 @@ def list_sessions(limit: int = Query(default=25, ge=1, le=100)) -> SessionListRe
     )
 
 
-@router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
-def get_session_detail(session_id: _SESSION_ID_PATH) -> SessionDetailResponse:
-    conn = get_connection()
-    try:
-        row = conn.execute(
-            "SELECT * FROM citizen_sessions WHERE session_id = ?",
-            (session_id,),
-        ).fetchone()
-    finally:
-        conn.close()
-
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
-
+def _row_to_session_detail(row) -> SessionDetailResponse:
     keys = row.keys()
     intake_meta = (
         json.loads(row["intake_meta_json"])
@@ -477,16 +604,112 @@ def get_session_detail(session_id: _SESSION_ID_PATH) -> SessionDetailResponse:
     )
 
 
+@router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
+def get_session_detail(request: Request, session_id: _SESSION_ID_PATH) -> SessionDetailResponse:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM citizen_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+
+    _authorize_session_access(request, row["session_token"], missing_status=401)
+    return _row_to_session_detail(row)
+
+
+@router.patch("/sessions/{session_id}/draft", response_model=SessionDetailResponse)
+def update_session_draft(
+    request: Request,
+    session_id: _SESSION_ID_PATH,
+    payload: DraftSessionUpdateRequest,
+) -> SessionDetailResponse:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM citizen_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+
+        keys = row.keys()
+        existing_token = row["session_token"] if "session_token" in keys else None
+        _authorize_session_access(request, existing_token, missing_status=403)
+
+        if row["is_profile_confirmed"] == 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Confirmed session draft cannot be modified.",
+            )
+
+        existing_profile = (
+            json.loads(row["extracted_profile_json"])
+            if row["extracted_profile_json"]
+            else {}
+        )
+        intake_meta = (
+            json.loads(row["intake_meta_json"])
+            if "intake_meta_json" in keys and row["intake_meta_json"]
+            else {}
+        )
+
+        if payload.extracted_profile is not None:
+            patch_dict = payload.extracted_profile.model_dump(exclude_unset=True)
+            merged_profile = {**existing_profile, **patch_dict}
+            intake_meta["missing_fields"] = [
+                f for f in CORE_PROFILE_FIELDS if merged_profile.get(f) is None
+            ]
+        else:
+            merged_profile = existing_profile
+
+        if payload.contradictions is not None:
+            intake_meta["contradictions"] = payload.contradictions
+
+        cur = conn.execute(
+            """
+            UPDATE citizen_sessions
+            SET extracted_profile_json = ?,
+                intake_meta_json = ?,
+                updated_at = datetime('now')
+            WHERE session_id = ? AND is_profile_confirmed = 0
+            """,
+            (json.dumps(merged_profile), json.dumps(intake_meta), session_id),
+        )
+        if cur.rowcount == 0:
+            conn.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="Confirmed session draft cannot be modified.",
+            )
+        conn.commit()
+        updated_row = conn.execute(
+            "SELECT * FROM citizen_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    return _row_to_session_detail(updated_row)
+
+
 @router.get("/readiness/{session_id}", response_model=ReadinessSessionResponse)
-def get_readiness_session(session_id: _SESSION_ID_PATH) -> ReadinessSessionResponse:
+def get_readiness_session(request: Request, session_id: _SESSION_ID_PATH) -> ReadinessSessionResponse:
+    _ensure_valid_operator_header(request)
     conn = get_connection()
     try:
         sess_row = conn.execute(
-            "SELECT confirmed_profile_json FROM citizen_sessions WHERE session_id = ?",
+            "SELECT session_token, confirmed_profile_json FROM citizen_sessions WHERE session_id = ?",
             (session_id,),
         ).fetchone()
         if sess_row is None:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+
+        _authorize_session_access(request, sess_row["session_token"], missing_status=401)
 
         rows = conn.execute(
             """
@@ -541,34 +764,32 @@ def get_readiness_session(session_id: _SESSION_ID_PATH) -> ReadinessSessionRespo
 
 @router.patch("/readiness/{session_id}/{doc_id}", response_model=ReadinessUpdateResponse)
 def update_readiness_item(
+    request: Request,
     session_id: _SESSION_ID_PATH,
     doc_id: str,
     payload: ReadinessUpdateRequest,
-    x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
 ) -> ReadinessUpdateResponse:
     if not _DOC_ID_RE.fullmatch(doc_id):
         raise HTTPException(
             status_code=404,
             detail=f"Checklist item '{doc_id}' for session '{session_id}' not found.",
         )
-    new_status = payload.status or ("OBTAINED" if payload.is_completed else "PENDING")
-    is_comp = 1 if (payload.is_completed or new_status == "OBTAINED") else 0
+    if payload.status is not None:
+        new_status = payload.status
+        is_comp = 1 if new_status == "OBTAINED" else 0
+    else:
+        new_status = "OBTAINED" if payload.is_completed else "PENDING"
+        is_comp = 1 if payload.is_completed else 0
 
+    _ensure_valid_operator_header(request)
     conn = get_connection()
     try:
         sess_row = conn.execute(
-            "SELECT session_token FROM citizen_sessions WHERE session_id = ?",
+            "SELECT session_token, already_held_doc_ids_json FROM citizen_sessions WHERE session_id = ?",
             (session_id,),
         ).fetchone()
-        if sess_row is not None and sess_row["session_token"]:
-            token_ok = bool(x_session_token) and secrets.compare_digest(
-                sess_row["session_token"], x_session_token
-            )
-            if not token_ok:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Session token required or invalid for readiness update.",
-                )
+        if sess_row is not None:
+            _authorize_session_access(request, sess_row["session_token"], missing_status=403)
 
         cur = conn.execute(
             """
@@ -583,11 +804,69 @@ def update_readiness_item(
                 status_code=404,
                 detail=f"Checklist item '{doc_id}' for session '{session_id}' not found.",
             )
+
+        prev_held = (
+            json.loads(sess_row["already_held_doc_ids_json"])
+            if (sess_row is not None and sess_row["already_held_doc_ids_json"])
+            else []
+        )
+        held_list = list(dict.fromkeys(prev_held))
+        if new_status == "OBTAINED":
+            if doc_id not in held_list:
+                held_list.append(doc_id)
+        else:
+            held_list = [d for d in held_list if d != doc_id]
+
+        if sess_row is not None:
+            conn.execute(
+                """
+                UPDATE citizen_sessions
+                SET already_held_doc_ids_json = ?, updated_at = datetime('now')
+                WHERE session_id = ?
+                """,
+                (json.dumps(held_list), session_id),
+            )
+
         conn.commit()
         row = conn.execute(
             "SELECT status, is_completed, updated_at FROM readiness_tracker WHERE session_id = ? AND doc_id = ?",
             (session_id, doc_id),
         ).fetchone()
+        tracker_rows = conn.execute(
+            "SELECT doc_id, status, is_completed, selected_scheme_ids_json FROM readiness_tracker WHERE session_id = ?",
+            (session_id,),
+        ).fetchall()
+
+        total_docs = len(tracker_rows)
+        completed_docs = sum(1 for tr in tracker_rows if tr["is_completed"])
+        completion_pct = round((completed_docs / total_docs) * 100.0, 2) if total_docs else 0.0
+
+        active_scheme_ids: list[str] = []
+        seen_schemes: set[str] = set()
+        existing_statuses: dict[str, str] = {}
+        for tr in tracker_rows:
+            existing_statuses[tr["doc_id"]] = tr["status"]
+            for s_id in json.loads(tr["selected_scheme_ids_json"] or "[]"):
+                if s_id not in seen_schemes:
+                    seen_schemes.add(s_id)
+                    active_scheme_ids.append(s_id)
+
+        if active_scheme_ids:
+            try:
+                dag_recalc = build_readiness_dag(
+                    conn,
+                    scheme_ids=active_scheme_ids,
+                    already_held_doc_ids=held_list,
+                    existing_statuses=existing_statuses,
+                )
+                remaining_docs = dag_recalc["remaining_docs"]
+                critical_path_days = dag_recalc["critical_path_days"]
+            except ValueError:
+                remaining_docs = total_docs - completed_docs
+                critical_path_days = 0
+        else:
+            remaining_docs = total_docs - completed_docs
+            critical_path_days = 0
     finally:
         conn.close()
 
@@ -597,6 +876,12 @@ def update_readiness_item(
         status=row["status"],
         is_completed=bool(row["is_completed"]),
         updated_at=row["updated_at"],
+        completed_docs=completed_docs,
+        total_docs=total_docs,
+        completion_pct=completion_pct,
+        remaining_docs=remaining_docs,
+        critical_path_days=critical_path_days,
+        already_held_doc_ids=held_list,
         disclaimer=MANDATORY_DISCLAIMER,
     )
 
@@ -648,7 +933,10 @@ def _row_to_benchmark_response(row) -> BenchmarkResponse:
 
 
 @router.get("/eval/benchmark", response_model=BenchmarkResponse)
-def eval_benchmark(run: bool = Query(default=False)) -> BenchmarkResponse:
+def eval_benchmark(
+    run: bool = Query(default=False),
+    _operator: dict = Depends(require_operator),
+) -> BenchmarkResponse:
     conn = get_connection()
     try:
         if not run:
@@ -673,7 +961,7 @@ def eval_benchmark(run: bool = Query(default=False)) -> BenchmarkResponse:
 
 
 @router.post("/eval/benchmark/run", response_model=BenchmarkResponse)
-def eval_benchmark_run() -> BenchmarkResponse:
+def eval_benchmark_run(_operator: dict = Depends(require_operator)) -> BenchmarkResponse:
     conn = get_connection()
     try:
         result = run_synthetic_benchmark(conn, triggered_by="api")

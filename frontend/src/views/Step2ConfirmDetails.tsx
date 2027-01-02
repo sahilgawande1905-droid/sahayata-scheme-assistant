@@ -55,7 +55,6 @@ interface Step2ConfirmDetailsProps {
   onDismissContradiction: (field: string, chosenValue: unknown) => void;
   followUpQuestions: string[];
   missingFields: string[];
-  aiMode: 'gemini' | 'fallback';
   onBack: () => void;
   onConfirm: () => void;
   loading: boolean;
@@ -78,7 +77,6 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
   onDismissContradiction,
   followUpQuestions,
   missingFields,
-  aiMode,
   onBack,
   onConfirm,
   loading,
@@ -93,7 +91,6 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
       profile.bank_account_status ||
       (profile.expired_certificates && profile.expired_certificates.length > 0) ||
       profile.name_dob_mismatch != null ||
-      profile.application_record_id ||
       missingFields.includes('aadhaar_bank_seeded')
   );
   const [riskPanelOpen, setRiskPanelOpen] = useState<boolean>(hasPreSubValues);
@@ -127,7 +124,7 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
   };
 
   const isFieldMissing = (field: keyof CitizenProfile): boolean =>
-    (missingFields.includes(field) || field === 'residence_type') && profile[field] == null;
+    missingFields.includes(field) && profile[field] == null;
 
   const missingBadge = (field: keyof CitizenProfile) =>
     isFieldMissing(field) ? (
@@ -149,14 +146,9 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
   return (
     <main className="flex-1 max-w-5xl w-full mx-auto px-lg py-2xl flex flex-col gap-xl">
       <div className="flex flex-wrap items-center justify-between gap-md">
-        <div className="flex items-center gap-sm">
-          <span className="inline-flex items-center px-md py-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
-            {t('step2Badge')}
-          </span>
-          <span className="inline-flex items-center px-sm py-xs rounded-full bg-surface-subtle text-on-surface-subtle border border-outline-subtle font-label text-label-sm">
-            {t('extractorLabel')}: {aiMode === 'gemini' ? t('smartGuide') : t('standardGuide')}
-          </span>
-        </div>
+        <span className="inline-flex items-center px-md py-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
+          {t('step2Badge')}
+        </span>
         <button
           type="button"
           onClick={onBack}
@@ -275,9 +267,18 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </div>
             <select
               value={profile.gender ?? ''}
-              onChange={(e) =>
-                updateField('gender', (e.target.value || null) as Gender | null)
-              }
+              onChange={(e) => {
+                const nextGender = (e.target.value || null) as Gender | null;
+                if (nextGender === 'male') {
+                  onChangeProfile({
+                    ...profile,
+                    gender: nextGender,
+                    is_pregnant_or_lactating: false,
+                  });
+                } else {
+                  updateField('gender', nextGender);
+                }
+              }}
               className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
             >
               <option value="">{t('notSpecified')}</option>
@@ -559,22 +560,24 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             />
           </div>
 
-          <div className={`flex flex-col gap-xs ${fieldHighlightClass('is_pregnant_or_lactating')}`}>
-            <div className="flex items-center justify-between gap-xs">
-              <span className="font-label text-label-md text-on-surface">
-                {t('pregnantQuestion')}
-              </span>
-              {missingBadge('is_pregnant_or_lactating')}
+          {profile.gender !== 'male' && (
+            <div className={`flex flex-col gap-xs ${fieldHighlightClass('is_pregnant_or_lactating')}`}>
+              <div className="flex items-center justify-between gap-xs">
+                <span className="font-label text-label-md text-on-surface">
+                  {t('pregnantQuestion')}
+                </span>
+                {missingBadge('is_pregnant_or_lactating')}
+              </div>
+              <TriToggle
+                label={t('pregnantAria')}
+                value={profile.is_pregnant_or_lactating}
+                onChange={(v) => updateField('is_pregnant_or_lactating', v)}
+                yesLabel={t('yes')}
+                noLabel={t('no')}
+                unsureLabel={t('notSure')}
+              />
             </div>
-            <TriToggle
-              label={t('pregnantAria')}
-              value={profile.is_pregnant_or_lactating}
-              onChange={(v) => updateField('is_pregnant_or_lactating', v)}
-              yesLabel={t('yes')}
-              noLabel={t('no')}
-              unsureLabel={t('notSure')}
-            />
-          </div>
+          )}
 
           <div className={`flex flex-col gap-xs ${fieldHighlightClass('skill_center_enrolled')}`}>
             <div className="flex items-center justify-between gap-xs">
@@ -737,7 +740,7 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-col gap-xs">
+            <div className="flex flex-col gap-xs md:col-span-2">
               <span className="font-label text-label-md text-on-surface">
                 {t('expiredCertsLabel')}
               </span>
@@ -765,22 +768,6 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
                 })}
               </div>
             </div>
-
-            <label className="flex flex-col gap-xs">
-              <span className="font-label text-label-md text-on-surface">
-                {t('appRecordLabel')}
-              </span>
-              <select
-                value={profile.application_record_id ?? ''}
-                onChange={(e) => updateField('application_record_id', e.target.value || null)}
-                className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
-              >
-                <option value="">{t('appRecordNone')}</option>
-                <option value="APP_REC_CLEAN">{t('appRecordClean')}</option>
-                <option value="APP_REC_08">{t('appRecord08')}</option>
-                <option value="APP_REC_09">{t('appRecord09')}</option>
-              </select>
-            </label>
           </div>
         )}
       </section>

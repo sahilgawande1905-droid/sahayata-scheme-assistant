@@ -3,6 +3,9 @@ import sqlite3
 from typing import Any
 
 
+IMMUTABLE_FIELDS = frozenset({"age", "gender"})
+
+
 def _detect_conflicts(profile: dict[str, Any], scheme_fields: set[str]) -> list[dict[str, Any]]:
     """Detect logical contradictions in confirmed profile facts relevant to a scheme."""
     conflicts: list[dict[str, Any]] = []
@@ -48,7 +51,7 @@ def _detect_conflicts(profile: dict[str, Any], scheme_fields: set[str]) -> list[
             "value_a": "male",
             "field_b": "is_pregnant_or_lactating",
             "value_b": True,
-            "reason": "Gender 'male' conflicts with 'is_pregnant_or_lactating=True'.",
+            "reason": "Gender male conflicts with is_pregnant_or_lactating=True.",
         })
 
     if gender == "male" and marital == "widow" and "marital_status" in scheme_fields:
@@ -57,7 +60,7 @@ def _detect_conflicts(profile: dict[str, Any], scheme_fields: set[str]) -> list[
             "value_a": "male",
             "field_b": "marital_status",
             "value_b": "widow",
-            "reason": "Gender 'male' conflicts with 'marital_status=widow'.",
+            "reason": "Gender male conflicts with marital_status=widow.",
         })
 
     if owns_pucca is True and gram_sabha is True and (
@@ -105,13 +108,20 @@ def _eval_clause(clause: dict[str, Any], profile: dict[str, Any]) -> tuple[str, 
             return str(int(val))
         return f"{round(float(val), 2):g}"
 
+    def _fmt_val(val: Any) -> str:
+        if isinstance(val, bool):
+            return "yes" if val else "no"
+        if isinstance(val, (int, float)):
+            return _fmt_num(val)
+        return str(val)
+
     if op == "eq":
         passed = actual == expected
         gap = None if passed else {
             "field": field,
             "actual_value": actual,
             "required_condition": f"== {expected}",
-            "gap_summary": f"{field} is '{actual}', expected '{expected}'.",
+            "gap_summary": f"{field} is {_fmt_val(actual)}, expected {_fmt_val(expected)}.",
             "clause_id": clause_id,
         }
         return ("PASS" if passed else "FAIL"), gap
@@ -148,9 +158,9 @@ def _eval_clause(clause: dict[str, Any], profile: dict[str, Any]) -> tuple[str, 
             gap = None
         else:
             if num_actual < low:
-                summary = f"{field} is {_fmt_num(num_actual)}, below range [{_fmt_num(low)}, {_fmt_num(high)}] by {_fmt_num(low - num_actual)}."
+                summary = f"{field} is {_fmt_num(num_actual)}, below range {_fmt_num(low)}–{_fmt_num(high)} by {_fmt_num(low - num_actual)}."
             else:
-                summary = f"{field} is {_fmt_num(num_actual)}, above range [{_fmt_num(low)}, {_fmt_num(high)}] by {_fmt_num(num_actual - high)}."
+                summary = f"{field} is {_fmt_num(num_actual)}, above range {_fmt_num(low)}–{_fmt_num(high)} by {_fmt_num(num_actual - high)}."
             gap = {
                 "field": field,
                 "actual_value": num_actual,
@@ -162,11 +172,12 @@ def _eval_clause(clause: dict[str, Any], profile: dict[str, Any]) -> tuple[str, 
 
     if op == "in":
         passed = actual in expected
+        expected_str = ", ".join(_fmt_val(v) for v in expected)
         gap = None if passed else {
             "field": field,
             "actual_value": actual,
             "required_condition": f"in {expected}",
-            "gap_summary": f"{field} is '{actual}', must be one of {expected}.",
+            "gap_summary": f"{field} is {_fmt_val(actual)}, must be one of {expected_str}.",
             "clause_id": clause_id,
         }
         return ("PASS" if passed else "FAIL"), gap
@@ -208,6 +219,7 @@ def evaluate_profile(
         citations: list[dict[str, Any]] = []
         missing_fields: list[str] = []
         near_miss_gaps: list[dict[str, Any]] = []
+        failed_clauses: list[dict[str, Any]] = []
         has_discretionary = any(bool(r.get("discretionary", False)) for r in rules)
 
         for clause in rules:
@@ -221,6 +233,13 @@ def evaluate_profile(
                 missing_fields.append(clause["field"])
             if outcome == "FAIL" and gap:
                 near_miss_gaps.append(gap)
+                failed_clauses.append({
+                    "field": clause["field"],
+                    "operator": clause["operator"],
+                    "actual": gap["actual_value"],
+                    "expected": clause["value"],
+                    "is_mutable": clause["field"] not in IMMUTABLE_FIELDS,
+                })
 
             citations.append({
                 "clause_id": clause["clause_id"],
@@ -232,12 +251,19 @@ def evaluate_profile(
 
         if conflicts:
             status = "CONFLICT"
-            summary = "Profile contains conflicting facts that require operator verification: " + "; ".join(
-                c["reason"] for c in conflicts
+            summary = (
+                "Profile contains conflicting facts that require operator verification: "
+                + "; ".join(c["reason"].rstrip(".") for c in conflicts)
+                + "."
             )
         elif near_miss_gaps:
             status = "INELIGIBLE"
-            summary = "Not eligible due to: " + "; ".join(g["gap_summary"] for g in near_miss_gaps)
+            has_discretionary = False
+            summary = (
+                "Not eligible due to: "
+                + "; ".join(g["gap_summary"].rstrip(".") for g in near_miss_gaps)
+                + "."
+            )
         elif missing_fields:
             status = "INCOMPLETE"
             summary = "Cannot complete evaluation; missing required fields: " + ", ".join(missing_fields) + "."
@@ -258,6 +284,7 @@ def evaluate_profile(
             "missing_fields": missing_fields,
             "conflicts": conflicts,
             "near_miss_gaps": near_miss_gaps,
+            "failed_clauses": failed_clauses,
             "plain_language_summary": summary,
         })
 
