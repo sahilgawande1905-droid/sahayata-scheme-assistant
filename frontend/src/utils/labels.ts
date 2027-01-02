@@ -1,4 +1,4 @@
-import type { LanguageCode } from '../types/api';
+import type { LanguageCode, OverrideReasonCode } from '../types/api';
 
 type LocalizedText = Record<LanguageCode, string>;
 
@@ -140,6 +140,104 @@ const OUTCOME_LABELS: Record<string, LocalizedText> = {
   FAIL: { en: 'Not met', hi: 'पूरा नहीं', mr: 'पूर्ण नाही' },
   MISSING: { en: 'Needs answer', hi: 'जानकारी अधूरी', mr: 'माहिती अपूर्ण' },
   CONFLICT: { en: 'Needs check', hi: 'जांच आवश्यक', mr: 'तपासणी आवश्यक' },
+};
+
+const DOC_LABELS: Record<string, LocalizedText> = {
+  DOC_AADHAAR: {
+    en: 'Aadhaar Card',
+    hi: 'आधार कार्ड',
+    mr: 'आधार कार्ड',
+  },
+  DOC_BANK_SEED: {
+    en: 'Aadhaar-Bank NPCI Seeding Confirmation',
+    hi: 'आधार-बैंक एनपीसीआई सीडिंग पुष्टि',
+    mr: 'आधार-बँक एनपीसीआई सीडिंग पुष्टी',
+  },
+  DOC_DOMICILE: {
+    en: 'Domicile / Residence Certificate',
+    hi: 'निवास प्रमाणपत्र',
+    mr: 'अधिवास / रहिवासी दाखला',
+  },
+  DOC_INCOME_CERT: {
+    en: 'Annual Family Income Certificate',
+    hi: 'वार्षिक पारिवारिक आय प्रमाणपत्र',
+    mr: 'वार्षिक कौटुंबिक उत्पन्न प्रमाणपत्र',
+  },
+  DOC_CASTE_CERT: {
+    en: 'Caste / Category Certificate',
+    hi: 'जाति प्रमाणपत्र',
+    mr: 'जात प्रमाणपत्र',
+  },
+  DOC_BPL_CARD: {
+    en: 'BPL Ration Card',
+    hi: 'बीपीएल राशन कार्ड',
+    mr: 'बीपीएल रेशन कार्ड',
+  },
+  DOC_DEATH_CERT: {
+    en: 'Spouse Death Certificate',
+    hi: 'जीवनसाथी मृत्यु प्रमाणपत्र',
+    mr: 'जोडीदाराचे मृत्यू प्रमाणपत्र',
+  },
+  DOC_WIDOW_CERT: {
+    en: 'Widowhood / Destitute Certificate',
+    hi: 'विधवा प्रमाणपत्र',
+    mr: 'विधवा / निराधार प्रमाणपत्र',
+  },
+  DOC_AGE_PROOF: {
+    en: 'Age / Birth Proof Certificate',
+    hi: 'आयु / जन्म प्रमाणपत्र',
+    mr: 'वय / जन्म दाखला',
+  },
+  DOC_BONAFIDE: {
+    en: 'Bonafide Student & Attendance Certificate',
+    hi: 'बोनाफाइड एवं उपस्थिति प्रमाणपत्र',
+    mr: 'बोनाफाईड व उपस्थिती प्रमाणपत्र',
+  },
+  DOC_LAND_RECORD: {
+    en: '7/12 Extract / Land Ownership Record',
+    hi: '7/12 खतौनी / भूमि अभिलेख',
+    mr: '७/१२ उतारा / जमीन नोंद',
+  },
+  DOC_LAND_OR_HOUSING_DECL: {
+    en: 'Kutcha House / No-Pucca-House Declaration',
+    hi: 'कच्चा मकान / पक्का मकान न होने का घोषणापत्र',
+    mr: 'कच्चे घर / पक्के घर नसल्याचे घोषणापत्र',
+  },
+  DOC_MCP_CARD: {
+    en: 'Mother & Child Protection (MCP) Card',
+    hi: 'मातृ एवं शिशु सुरक्षा (MCP) कार्ड',
+    mr: 'माता व बाल संरक्षण (MCP) कार्ड',
+  },
+};
+
+export const OVERRIDE_REASON_OPTIONS: readonly OverrideReasonCode[] = [
+  'VERIFIED_PHYSICAL_DOC',
+  'CORRECTED_TYPO',
+  'RESOLVED_CONFLICT_WITH_CITIZEN',
+  'UPDATED_COUNTER_DETAIL',
+];
+
+const OVERRIDE_REASON_LABELS: Record<OverrideReasonCode, LocalizedText> = {
+  VERIFIED_PHYSICAL_DOC: {
+    en: 'Verified physical document at counter',
+    hi: 'काउंटर पर मूल दस्तावेज़ सत्यापित किया गया',
+    mr: 'काउंटरवर मूळ कागदपत्र पडताळले',
+  },
+  CORRECTED_TYPO: {
+    en: 'Corrected typing or entry mistake',
+    hi: 'टाइपिंग या प्रविष्टि त्रुटि सुधारी',
+    mr: 'टायपिंग किंवा नोंदीची चूक दुरुस्त केली',
+  },
+  RESOLVED_CONFLICT_WITH_CITIZEN: {
+    en: 'Resolved conflicting detail with citizen',
+    hi: 'नागरिक के साथ विरोधाभास सुलझाया',
+    mr: 'नागरिकासोबत तफावत सोडवली',
+  },
+  UPDATED_COUNTER_DETAIL: {
+    en: 'Updated detail at CSC counter',
+    hi: 'सीएससी काउंटर पर विवरण अपडेट किया',
+    mr: 'सीएससी काउंटरवर तपशील अद्ययावत केला',
+  },
 };
 
 export function normalizeLang(lang: string | undefined): LanguageCode {
@@ -302,4 +400,31 @@ export function formatSampleProfileId(personaId: string, lang?: string): string 
     return `Sample Profile #${num}`;
   }
   return humanizeKey(personaId);
+}
+
+/** Map a seeded DOC_* identifier to a localized document name. */
+export function getDocLabel(docId: string, lang?: string): string {
+  const code = normalizeLang(lang);
+  return DOC_LABELS[docId]?.[code] ?? humanizeKey(docId.replace(/^DOC_/, ''));
+}
+
+/** Map an operator amendment reason code to a localized label. */
+export function getOverrideReasonLabel(reasonCode: string, lang?: string): string {
+  const code = normalizeLang(lang);
+  if (reasonCode in OVERRIDE_REASON_LABELS) {
+    return OVERRIDE_REASON_LABELS[reasonCode as OverrideReasonCode][code];
+  }
+  return humanizeKey(reasonCode);
+}
+
+/** Format an ISO UTC timestamp cleanly in the active locale. */
+export function formatAuditTimestamp(isoString: string, lang?: string): string {
+  const code = normalizeLang(lang);
+  const locale = code === 'hi' ? 'hi-IN' : code === 'mr' ? 'mr-IN' : 'en-IN';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return isoString;
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(d);
 }

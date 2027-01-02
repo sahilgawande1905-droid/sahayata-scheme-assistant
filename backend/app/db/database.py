@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS citizen_sessions (
     raw_input_text TEXT,
     extracted_profile_json TEXT,
     confirmed_profile_json TEXT,
+    original_confirmed_profile_json TEXT,
     is_profile_confirmed INTEGER NOT NULL DEFAULT 0,
     evaluation_results_json TEXT,
     intake_meta_json TEXT,
@@ -85,6 +86,17 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     benchmark_version TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS operator_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    operator_id TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    reason_code TEXT NOT NULL,
+    reason_note TEXT DEFAULT '',
+    field_diffs_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -127,6 +139,7 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     _ensure_column(conn, "citizen_sessions", "intake_meta_json", "TEXT")
     _ensure_column(conn, "citizen_sessions", "risk_warnings_json", "TEXT")
     _ensure_column(conn, "citizen_sessions", "already_held_doc_ids_json", "TEXT")
+    _ensure_column(conn, "citizen_sessions", "original_confirmed_profile_json", "TEXT")
     _ensure_column(conn, "readiness_tracker", "is_completed", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "eval_runs", "benchmark_version", "TEXT")
     conn.commit()

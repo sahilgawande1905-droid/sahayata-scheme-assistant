@@ -17,21 +17,21 @@ Plain-language welfare scheme discovery, eligibility checking, and document chec
 
 People trying to check welfare eligibility usually run into three problems. Circulars are scattered across central and state portals, pure LLM chatbots guess past missing answers or invent rules, and eligible applicants still get turned away at verification because of an unlinked Aadhaar bank account, an inactive KYC status, or an expired income certificate.
 
-Sahayata Guide splits the job cleanly. An LLM handles plain-language intake and translation in English, Hindi, and Marathi across a guided 4-step citizen wizard (`Step 1 of 4` to `Step 4 of 4`, with strict `235`-key parity per locale), while an authenticated **CSC / Office Operator Workspace** (gated separately from the public citizen navbar) and deterministic Python logic evaluate eligibility, flag pre-submission bank and document risks, and plan the shortest office visit order.
+Sahayata Guide splits the job cleanly. An LLM handles plain-language intake and translation in English, Hindi, and Marathi across a guided 4-step citizen wizard (`Step 1 of 4` to `Step 4 of 4`, with strict `288`-key parity per locale), while an authenticated **CSC / Office Operator Workspace** (gated separately from the public citizen navbar) and deterministic Python logic evaluate eligibility, flag pre-submission bank and document risks, and plan the shortest office visit order.
 
 ---
 
 ## Features
 
-- Accepts localized natural descriptions and `5` starter stories in English, Hindi, and Marathi (`No Aadhaar or personal ID numbers needed`) without requiring anyone to know scheme names. When no Gemini key is configured or the API times out, a local rule-based fallback handles common English, Hindi, Hinglish, and Marathi phrasing using word-boundary rules (`\b`-bounded regexes + Devanagari state mapping), surfaces `follow_up_questions` and `missing_fields` directly on the review screen, and starts a clean draft session when revising an already-confirmed story.
-- Requires the citizen or operator to review and confirm extracted details (including all 33 supported Indian states and Union Territories, contextual reproductive-health visibility, and SQLite-persisted contradiction resolution via `PATCH /api/sessions/{session_id}/draft`) before running any eligibility check, with a collapsible **Pre-Submission Bank & Document Check (Optional)** panel for Aadhaar-bank seeding, bank account KYC status, document demographic mismatches, and expired certificates.
+- Accepts localized natural descriptions and `5` starter stories in English, Hindi, and Marathi (`No Aadhaar or personal ID numbers needed`) without requiring anyone to know scheme names. When no Gemini key is configured or the API times out, a local rule-based fallback handles common English, Hindi, Hinglish, and Marathi phrasing using word-boundary rules (`\b`-bounded regexes + Devanagari state mapping), enforces strict tri-state defaults (`null` for unmentioned booleans — never coerced to `false`), extracts explicit held and negated `DOC_*` document mentions via `extract_mentioned_held_docs()`, surfaces `follow_up_questions`, `missing_fields`, `extracted_field_names`, and `detected_held_doc_ids`, and starts a clean draft session when revising an already-confirmed story.
+- Requires the citizen or operator to review and confirm extracted details (including all 33 supported Indian states and Union Territories, `"From your story"` transparency badges, a removable `"Documents already held (detected from your story)"` pill strip synced with `already_held_doc_ids`, contextual reproductive-health visibility, and SQLite-persisted contradiction resolution via `PATCH /api/sessions/{session_id}/draft`) before running any eligibility check, with a collapsible **Pre-Submission Bank & Document Check (Optional)** panel for Aadhaar-bank seeding, bank account KYC status, document demographic mismatches, and expired certificates.
 - Evaluates seven central and state schemes into four explicit states (`ELIGIBLE` / `"May Qualify"`, `INELIGIBLE` / `"Not Eligible"`, `INCOMPLETE` / `"Need More Info"`, `CONFLICT` / `"Details Don't Match"`), renders an amber pre-submission risk banner, `Central`/`State` jurisdiction badges alongside dated rule snapshots (`effective_date`), `Local Officer Verification Required` callouts only on actionable matches (`discretionary = false` on `INELIGIBLE`), structured `failed_clauses` immutability metadata, plain-language near-miss gaps, and per-scheme checklist selection checkboxes.
 - Scans for common payout and verification blockers: unlinked Aadhaar bank accounts, dormant bank accounts, expired certificates, and name or birth-date mismatches.
 - Builds a deduplicated document plan grouped by issuing office into sequential visit phases (`Visit 1`, `Visit 2`, ...) using `NetworkX`, surfaces `Requires first:` prerequisite chips (filtering out already-obtained dependencies) and `Critical wait path` badges, keeps `already_held_doc_ids` and `readiness_tracker` synchronized in SQLite (`WAL` mode), returns live recalculated `remaining_docs`, `critical_path_days`, and completion percentages directly on status updates, and persists 4-state tracking (`PENDING`, `IN_PROGRESS`, `OBTAINED`, `BLOCKED`) across page reloads.
 - Clean two-portal boundary separating the **Public Citizen Portal** (`Sahayata Guide`, `Start New Check`, `EN / हिंदी / मराठी` in the top bar; subtle `CSC / Office Portal` link in the footer) from the **Authenticated CSC Operator Workspace** protected by stateless HMAC-SHA256 Bearer auth (`POST /api/operator/login`, `GET /api/operator/me`, dev credentials tree-shaken out of production frontend builds):
-  - **Case Queue:** Left-pane triage pills (`Conflict` / `Eligible` counts, `Citizen` vs `CSC Operator` origin), **Detail Mismatch Resolver** with true in-place conflict resolution (`operator_override=true`, preserving `raw_input_text` and `already_held_doc_ids`), and a counter-ready **Citizen Handout** containing full verified profile attributes, scheme summary (collapsible `INELIGIBLE` schemes), risk warnings, and an embedded **Document & Office Visit Checklist** with live status toggles or one-click checklist generation.
-  - **Assisted Intake:** Operator-mode 4-step intake (`mode="csc_operator"`) isolated in `sessionStorage` so shared-kiosk operator cases and tokens never leak into citizen `localStorage`.
-  - **Rule Audit:** Authenticated benchmark view across `12` sample practice profiles (`84/84` scheme checks across `7` seeded schemes) with separate `Expected Outcome` and `Audit Result` (`Pass` / `Fail`) columns, failure diagnostics, and `@media print` support across Citizen Checklist and Citizen Handout sheets.
+  - **Case Queue:** Left-pane triage pills (`Conflict` / `Eligible` counts, `Citizen` vs `CSC Operator` origin), **Detail Mismatch Resolver** with mandatory `OverrideReasonCode` + optional note (`422` if omitted) and true in-place conflict resolution (`operator_override=true`, preserving `raw_input_text`, `already_held_doc_ids`, and immutable `original_confirmed_profile_json` while logging diffs to `operator_audit_log`), and a counter-ready **Citizen Handout** containing full verified profile attributes, scheme summary (collapsible `INELIGIBLE` schemes), risk warnings, an embedded **Document & Office Visit Checklist**, and an **Operator Amendments & Accountability Log** visible both on screen and in `@media print`.
+  - **Assisted Intake:** Walk-in counter operator banner (`CSC Walk-In Counter Intake • Operator <id>`), **"Documents Citizen Brought to Desk Today"** multi-select chip strip using seeded `DOC_*` IDs, direct **"Open Printable Citizen Handout"** CTA on Step 3/4, and `sessionStorage` isolation so shared-kiosk operator cases and tokens never leak into citizen `localStorage`.
+  - **Rule Audit:** Authenticated 3-tab governance console featuring **Accountability Log** (`GET /api/operator/audit-log`), **Counter Insights & Rulebook** (live KPIs, top rejection risks, and searchable/expandable scheme rulebook via `GET /api/operator/insights` and `GET /api/operator/rulebook`), and **Engine Integrity Check** (`12` sample practice profiles, `84/84` scheme checks across `7` seeded schemes) with `@media print` support across Citizen Checklist and Citizen Handout sheets.
 
 ---
 
@@ -57,8 +57,8 @@ flowchart TB
     end
 
     subgraph T3["Persistence and Tests (SQLite + pytest)"]
-        DB["Local SQLite Store (6 tables)"]
-        TESTS["Automated Test Suite (112 tests)"]
+        DB["Local SQLite Store (7 tables)"]
+        TESTS["Automated Test Suite (117 tests)"]
     end
 
     WIZ --> API_CLI
@@ -121,9 +121,9 @@ sequenceDiagram
     UI->>API: POST /api/operator/login
     API-->>UI: Issue 8h HMAC-SHA256 Bearer token
     Operator->>UI: Inspect Case Queue / resolve conflict / audit rules
-    UI->>API: POST /api/evaluate (operator_override=true) or GET /api/eval/benchmark
-    API->>DB: Update session in place (mode="csc_operator") & fetch benchmark
-    API-->>UI: Return updated handout checklist or Rule Audit
+    UI->>API: POST /api/evaluate (operator_override=true + override_reason_code) or GET /api/operator/*
+    API->>DB: Snapshot original, log diff to operator_audit_log & serve live insights/rulebook
+    API-->>UI: Return updated handout (with audit trail) or 3-tab Rule Audit
 ```
 
 ---
@@ -212,8 +212,8 @@ Restart `uvicorn` to recreate a clean `data/gw2.db`.
 2. **Authenticated CSC / Office Portal:**
    - Click **`CSC / Office Portal`** in the bottom-right footer to open **CSC / Office Operator Sign-In**.
    - Sign in with your configured operator credentials (`SAHAYATA_OPERATOR_ID` / `SAHAYATA_OPERATOR_PASSCODE`; in `vite dev`, the `import.meta.env.DEV` hint shows the default dev ID and passcode).
-   - **Case Queue:** Review saved sessions using left-pane triage pills (**Conflict** / **Eligible**, **Citizen** vs. **CSC Operator** origin), clear mismatches in place via **Detail Mismatch Resolver** (`operator_override=true`), inspect **Citizen Handout** with the embedded **Document & Office Visit Checklist** (**Generate Document Checklist** if ungenerated), or click **Print Handout for Citizen**.
-   - **Assisted Intake & Rule Audit:** Run assisted operator intake (`sessionStorage`-isolated) or open **Rule Audit** (`84/84` scheme checks across `12` sample profiles with **Expected Outcome** and **Audit Result** columns), then click **Sign Out** to purge operator tokens and return to the Citizen Portal.
+   - **Case Queue:** Review saved sessions using left-pane triage pills (**Conflict** / **Eligible**, **Citizen** vs. **CSC Operator** origin), clear mismatches in place via **Detail Mismatch Resolver** (`operator_override=true` with mandatory **Reason for Correction** and optional note), inspect **Citizen Handout** with the embedded **Document & Office Visit Checklist** and **Operator Amendments & Accountability Log**, or click **Print Handout for Citizen**.
+   - **Assisted Intake & Rule Audit:** Run counter **Assisted Intake** with desk-brought document chips (`sessionStorage`-isolated) and direct **Open Printable Citizen Handout** navigation, or open the 3-tab **Rule Audit** (**Accountability Log**, **Counter Insights & Rulebook**, and **Engine Integrity Check** across `84/84` scheme checks), then click **Sign Out** to purge operator tokens and return to the Citizen Portal.
 
 ---
 
@@ -225,15 +225,18 @@ See [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) for full request/response sch
 | :--- | :--- | :--- |
 | `POST /api/operator/login` | Public (`passcode`) | Issues an 8-hour HMAC-SHA256 `csc_operator` Bearer token |
 | `GET /api/operator/me` | `csc_operator` Bearer (`401`) | Verifies the active operator session and returns `operator_id` and `role` |
-| `POST /api/intake/extract` | Tokenized draft: Owner `X-Session-Token` or Operator (`403`; `409` on confirmed session; `401` on invalid Bearer) | Scrubs PII and extracts draft profile fields, missing fields, and contradictions |
-| `PATCH /api/sessions/{session_id}/draft` | Owner `X-Session-Token` or Operator (`403`; `409` if confirmed) | Persists Step 2 draft edits and contradiction dismissals cleanly across reloads |
-| `POST /api/evaluate` | Owner `X-Session-Token` or Operator (`operator_override=true` required for operator in-place edits; `401` on invalid Bearer) | Evaluates all 7 schemes deterministically and scans submission risks after confirmation |
+| `POST /api/intake/extract` | Tokenized draft: Owner `X-Session-Token` or Operator (`403`; `409` on confirmed session; `401` on invalid Bearer) | Scrubs PII, enforces tri-state extraction, extracts `extracted_field_names` + `detected_held_doc_ids`, and merges `already_held_doc_ids_json` |
+| `PATCH /api/sessions/{session_id}/draft` | Owner `X-Session-Token` or Operator (`403`; `409` if confirmed) | Persists Step 2 draft edits, `already_held_doc_ids`, and contradiction dismissals cleanly across reloads |
+| `POST /api/evaluate` | Owner `X-Session-Token` or Operator (`operator_override=true` + `override_reason_code` required for operator edits, `422` if missing; `401` on invalid Bearer) | Evaluates all 7 schemes deterministically, snapshots `original_confirmed_profile_json` on first confirmation, logs operator diffs to `operator_audit_log`, and scans submission risks |
 | `POST /api/readiness/dag` | Owner `X-Session-Token` or Operator (`403` on existing tokenized session; `401` on invalid Bearer) | Builds a deduplicated, office-grouped document checklist and syncs `already_held_doc_ids` with `readiness_tracker` |
 | `GET /api/readiness/{session_id}` | Owner `X-Session-Token` or Operator (`401` / `403`) | Loads saved checklist progress, topological order, and risk warnings |
 | `PATCH /api/readiness/{session_id}/{doc_id}` | Owner `X-Session-Token` or Operator (`403`; `401` on invalid Bearer) | Updates status in SQLite, syncs `already_held_doc_ids`, and returns recalculated wait/completion metrics |
 | `GET /api/sessions` | `csc_operator` Bearer (`401`) | Lists saved sessions with triage counts (`conflict_count`, `eligible_count`) for the Case Queue |
-| `GET /api/sessions/{id}` | Owner `X-Session-Token` or Operator (`401` / `403`) | Loads session detail, confirmed/draft profile, evaluations, and held documents |
-| `GET /api/eval/benchmark` & `POST /api/eval/benchmark/run` | `csc_operator` Bearer (`401`) | Returns the latest benchmark or runs all 12 practice personas for Rule Audit |
+| `GET /api/sessions/{id}` | Owner `X-Session-Token` or Operator (`401` / `403`) | Loads session detail, `confirmed_profile`, `original_confirmed_profile`, `audit_trail`, evaluations, and held documents |
+| `GET /api/operator/audit-log` | `csc_operator` Bearer (`401`) | Returns newest-first operator amendment entries from `operator_audit_log` (`limit=50`) |
+| `GET /api/operator/insights` | `csc_operator` Bearer (`401`) | Computes live counter KPIs, top pre-submission rejection risks, and scheme match counts from SQLite |
+| `GET /api/operator/rulebook` | `csc_operator` Bearer (`401`) | Returns active seeded schemes with version, effective date, clauses, and resolved document metadata |
+| `GET /api/eval/benchmark` & `POST /api/eval/benchmark/run` | `csc_operator` Bearer (`401`) | Returns the latest benchmark or runs all 12 practice personas for Engine Integrity Check |
 
 ---
 
@@ -262,20 +265,20 @@ A few practical limits to keep in mind:
 
 Every API payload is validated against strict Pydantic schemas that reject unknown keys and type-coerced booleans, while the frontend API client enforces a 20-second `AbortController` request timeout. Before any text reaches Gemini or SQLite, `redact_pii()` masks 12-digit ID numbers, emails, and Indian phone numbers, `<citizen_input>` delimiter tags are stripped from untrusted input, and output filters strip HTML tags and block approval-promise wording in English, Hindi, and Marathi while preserving negated disclaimers.
 
-Citizen sessions and readiness checklists (`GET /api/sessions/{id}`, `GET /api/readiness/{id}`, `PATCH /api/sessions/{id}/draft`, `POST /api/readiness/dag`, `PATCH /api/readiness/{session_id}/{doc_id}`) are protected by a per-session `X-Session-Token` (verified in constant time with `secrets.compare_digest`), while CSC operator endpoints (`GET /api/sessions`, `GET/POST /api/eval/benchmark*`, `GET /api/operator/me`) and cross-session Case Queue overrides (`EvaluateRequest.operator_override`) require a valid HMAC-SHA256 `csc_operator` Bearer token (`backend/app/core/auth.py`). Invalid or expired Bearer tokens fail fast with `401 Unauthorized`, unauthorized session reads/mutations return `401`/`403` before invoking AI extraction, confirmed-session re-extraction returns `409 Conflict` for valid owners (`403` otherwise), and operator sessions/tokens are isolated in `sessionStorage` so shared kiosks never leak operator tokens into citizen `localStorage`. Additional production controls—DB-backed multi-operator identity/RBAC, dedicated repository layer, rate limiting, session TTL cleanup, and HTTPS/CSP headers—are tracked in [docs/SECURITY_SOC_AUDIT.md](./docs/SECURITY_SOC_AUDIT.md).
+Citizen sessions and readiness checklists (`GET /api/sessions/{id}`, `GET /api/readiness/{id}`, `PATCH /api/sessions/{id}/draft`, `POST /api/readiness/dag`, `PATCH /api/readiness/{session_id}/{doc_id}`) are protected by a per-session `X-Session-Token` (verified in constant time with `secrets.compare_digest`), while CSC operator endpoints (`GET /api/sessions`, `GET /api/operator/me`, `GET /api/operator/audit-log`, `GET /api/operator/insights`, `GET /api/operator/rulebook`, `GET/POST /api/eval/benchmark*`) and cross-session Case Queue overrides (`EvaluateRequest.operator_override` with mandatory `override_reason_code`) require a valid HMAC-SHA256 `csc_operator` Bearer token (`backend/app/core/auth.py`). Invalid or expired Bearer tokens fail fast with `401 Unauthorized`, unauthorized session reads/mutations return `401`/`403` before invoking AI extraction, confirmed-session re-extraction returns `409 Conflict` for valid owners (`403` otherwise), citizen original confirmations are preserved in `original_confirmed_profile_json` with operator diffs recorded in `operator_audit_log`, and operator sessions/tokens are isolated in `sessionStorage` so shared kiosks never leak operator tokens into citizen `localStorage`. Additional production controls—external multi-operator OIDC/IdP authentication, dedicated repository layer, rate limiting, session TTL cleanup, and HTTPS/CSP headers—are tracked in [docs/SECURITY_SOC_AUDIT.md](./docs/SECURITY_SOC_AUDIT.md).
 
 ---
 
 ## Testing
 
 ```powershell
-# Backend - Windows PowerShell (112 tests)
+# Backend - Windows PowerShell (117 tests)
 cd backend
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
 ```bash
-# Backend - macOS / Linux (112 tests)
+# Backend - macOS / Linux (117 tests)
 cd backend
 pytest -q
 ```
@@ -288,7 +291,7 @@ npm run build
 npm audit --omit=dev
 ```
 
-All 12 synthetic personas (84 scheme checks) pass eligibility, checklist completeness, and missing/conflict handling checks (`112/112` backend `pytest` tests passing; `235/235/235` i18n keys across `en`/`hi`/`mr`).
+All 12 synthetic personas (84 scheme checks) pass eligibility, checklist completeness, and missing/conflict handling checks (`117/117` backend `pytest` tests passing; `288/288/288` i18n keys across `en`/`hi`/`mr`).
 
 ---
 
@@ -306,7 +309,7 @@ sahayata-scheme-assistant/
 │   │   ├── schemas/contracts.py        # Request & response models
 │   │   ├── services/                   # AI intake, rule evaluator, DAG planner, risk scanner, benchmark
 │   │   └── main.py                     # App entrypoint, CORS (Authorization + X-Session-Token) & JSON 500 handler
-│   ├── tests/                          # 5 pytest suites (112 tests: 33 compliance, 29 edge, 10 operator auth, 17 persona, 23 security)
+│   ├── tests/                          # 6 pytest suites (117 tests: 33 compliance, 29 edge, 10 operator auth, 17 persona, 5 phase R1, 23 security)
 │   ├── .env.example
 │   └── requirements.txt
 ├── data/                               # Local SQLite database (data/gw2.db, gitignored)
@@ -314,16 +317,16 @@ sahayata-scheme-assistant/
 │   ├── API_CONTRACT.md                 # Endpoint contracts & validation rules
 │   ├── ARCHITECTURE.md                 # System layout & data flow
 │   ├── AUDIT_REPORT.md                 # Quality & compliance audit summary
-│   ├── DB_SCHEMA.md                    # SQLite DDL for all 6 tables
+│   ├── DB_SCHEMA.md                    # SQLite DDL for all 7 tables
 │   ├── ENGINEERING_GUARDRAILS.md       # Architectural & AI-safety guardrails
 │   └── SECURITY_SOC_AUDIT.md           # Security & AI-safety audit report
 ├── frontend/
 │   ├── src/
 │   │   ├── api/client.ts               # API client, Bearer & X-Session-Token headers, sessionStorage isolation
 │   │   ├── components/                 # Portal-aware Layout (Citizen navbar vs. Operator tabs) & TriToggle
-│   │   ├── i18n/index.ts               # en / hi / mr translations (235 keys per locale)
+│   │   ├── i18n/index.ts               # en / hi / mr translations (288 keys per locale)
 │   │   ├── types/api.ts                # TypeScript API types
-│   │   ├── utils/labels.ts             # Plain-language label mappers
+│   │   ├── utils/labels.ts             # Plain-language label mappers (fields, docs, audit reasons)
 │   │   ├── views/                      # Citizen Step 1–4 wizard, OperatorLogin, Case Queue (HelperConsole), Rule Audit (QualityScorecard)
 │   │   ├── App.tsx                     # Dual-portal state management, URL guard, token isolation & reload recovery
 │   │   └── index.css                   # Tailwind + print styles

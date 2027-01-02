@@ -5,6 +5,11 @@ export type MaritalStatus = 'single' | 'married' | 'widow' | 'divorced';
 export type ResidenceType = 'rural' | 'urban';
 export type Occupation = 'student' | 'farmer' | 'unemployed' | 'salaried' | 'self_employed';
 export type SocialCategory = 'SC' | 'ST' | 'OBC' | 'EWS' | 'GENERAL';
+export type OverrideReasonCode =
+  | 'VERIFIED_PHYSICAL_DOC'
+  | 'CORRECTED_TYPO'
+  | 'RESOLVED_CONFLICT_WITH_CITIZEN'
+  | 'UPDATED_COUNTER_DETAIL';
 
 export interface CitizenProfile {
   age: number | null;
@@ -43,6 +48,8 @@ export interface IntakeExtractResponse {
   session_id: string;
   mode: AppMode;
   extracted_profile: CitizenProfile;
+  extracted_field_names?: string[];
+  detected_held_doc_ids?: string[];
   missing_fields: string[];
   follow_up_questions: string[];
   contradictions: IntakeContradiction[];
@@ -107,11 +114,14 @@ export interface EvaluateRequest {
   language: LanguageCode;
   mode: AppMode;
   operator_override?: boolean;
+  override_reason_code?: OverrideReasonCode;
+  override_reason_note?: string;
 }
 
 export interface DraftSessionUpdateRequest {
   extracted_profile?: Partial<CitizenProfile>;
   contradictions?: IntakeContradiction[];
+  already_held_doc_ids?: string[];
 }
 
 export interface OperatorLoginResponse {
@@ -241,6 +251,25 @@ export interface IntakeMeta {
   follow_up_questions?: string[];
   contradictions?: IntakeContradiction[];
   ai_mode?: 'gemini' | 'fallback' | string;
+  extracted_field_names?: string[];
+  detected_held_doc_ids?: string[];
+}
+
+export interface OperatorAuditDiff {
+  field: string;
+  old_value: unknown;
+  new_value: unknown;
+}
+
+export interface OperatorAuditEntry {
+  id: number;
+  session_id: string;
+  operator_id: string;
+  action_type: string;
+  reason_code: OverrideReasonCode | string;
+  reason_note: string;
+  field_diffs: OperatorAuditDiff[];
+  created_at: string;
 }
 
 export interface SessionDetailResponse {
@@ -250,13 +279,88 @@ export interface SessionDetailResponse {
   raw_input_text: string | null;
   extracted_profile: Partial<CitizenProfile> | null;
   confirmed_profile: Partial<CitizenProfile> | null;
+  original_confirmed_profile?: Partial<CitizenProfile> | null;
   is_profile_confirmed: boolean;
   evaluation_results: SchemeEvaluation[] | null;
   intake_meta?: IntakeMeta | null;
   risk_warnings?: RiskWarning[] | null;
   already_held_doc_ids?: string[] | null;
+  audit_trail?: OperatorAuditEntry[];
   created_at: string;
   updated_at: string;
+  disclaimer: string;
+}
+
+export interface OperatorAuditLogResponse {
+  entries: OperatorAuditEntry[];
+  total_count: number;
+  disclaimer: string;
+}
+
+export interface RiskWarningInsight {
+  code: string;
+  message: string;
+  count: number;
+}
+
+export interface SchemeMatchInsight {
+  scheme_id: string;
+  scheme_name: string;
+  eligible_count: number;
+  incomplete_count: number;
+  conflict_count: number;
+}
+
+export interface OperatorInsightsResponse {
+  total_sessions: number;
+  citizen_sessions_count: number;
+  operator_assisted_count: number;
+  confirmed_sessions_count: number;
+  open_conflict_sessions: number;
+  total_amendments: number;
+  top_risk_warnings: RiskWarningInsight[];
+  scheme_match_counts: SchemeMatchInsight[];
+  disclaimer: string;
+}
+
+export interface RulebookClause {
+  clause_id: string;
+  field: string;
+  operator: string;
+  value: unknown;
+  effective_date: string;
+  discretionary: boolean;
+  rule_text: string;
+}
+
+export interface RulebookDoc {
+  doc_id: string;
+  name: string;
+  issuing_office: string;
+  avg_wait_days: number;
+  fees_inr: number;
+  validity_days: number | null;
+  prerequisites: string[];
+}
+
+export interface RulebookScheme {
+  scheme_id: string;
+  name: string;
+  department: string;
+  category: string;
+  jurisdiction: string;
+  version: string;
+  effective_from: string;
+  source_label: string;
+  description: string;
+  has_discretionary: boolean;
+  clauses: RulebookClause[];
+  required_docs: RulebookDoc[];
+}
+
+export interface OperatorRulebookResponse {
+  schemes: RulebookScheme[];
+  total_schemes: number;
   disclaimer: string;
 }
 

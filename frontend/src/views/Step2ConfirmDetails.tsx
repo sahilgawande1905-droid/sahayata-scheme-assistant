@@ -7,9 +7,17 @@ import type {
   IntakeContradiction,
   MaritalStatus,
   Occupation,
+  OverrideReasonCode,
   SocialCategory,
 } from '../types/api';
-import { formatFieldValue, formatPlainLanguageText, getFieldLabel } from '../utils/labels';
+import {
+  formatFieldValue,
+  formatPlainLanguageText,
+  getDocLabel,
+  getFieldLabel,
+  getOverrideReasonLabel,
+  OVERRIDE_REASON_OPTIONS,
+} from '../utils/labels';
 
 const INDIAN_STATES = [
   '',
@@ -55,6 +63,15 @@ interface Step2ConfirmDetailsProps {
   onDismissContradiction: (field: string, chosenValue: unknown) => void;
   followUpQuestions: string[];
   missingFields: string[];
+  extractedFieldNames?: string[];
+  heldDocIds?: string[];
+  onRemoveHeldDoc?: (docId: string) => void;
+  isOperatorAmendment?: boolean;
+  initialConfirmedProfile?: Partial<CitizenProfile> | null;
+  overrideReasonCode?: OverrideReasonCode | '';
+  onChangeOverrideReasonCode?: (code: OverrideReasonCode | '') => void;
+  overrideReasonNote?: string;
+  onChangeOverrideReasonNote?: (note: string) => void;
   onBack: () => void;
   onConfirm: () => void;
   loading: boolean;
@@ -70,6 +87,30 @@ function parseAttendanceOrNull(raw: string): number | null {
   return Math.min(100, Math.max(0, n));
 }
 
+function hasAnyProfileDifference(
+  baseline: Partial<CitizenProfile> | null | undefined,
+  current: Partial<CitizenProfile>
+): boolean {
+  const keys = new Set([
+    ...Object.keys(baseline ?? {}),
+    ...Object.keys(current),
+  ]) as Set<keyof CitizenProfile>;
+  for (const key of keys) {
+    const a = baseline?.[key] ?? null;
+    const b = current[key] ?? null;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const arrA = Array.isArray(a) ? a : [];
+      const arrB = Array.isArray(b) ? b : [];
+      if (arrA.length !== arrB.length || arrA.some((v, idx) => v !== arrB[idx])) {
+        return true;
+      }
+    } else if (a !== b) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
   profile,
   onChangeProfile,
@@ -77,6 +118,15 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
   onDismissContradiction,
   followUpQuestions,
   missingFields,
+  extractedFieldNames = [],
+  heldDocIds = [],
+  onRemoveHeldDoc,
+  isOperatorAmendment = false,
+  initialConfirmedProfile = null,
+  overrideReasonCode = '',
+  onChangeOverrideReasonCode,
+  overrideReasonNote = '',
+  onChangeOverrideReasonNote,
   onBack,
   onConfirm,
   loading,
@@ -94,6 +144,12 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
       missingFields.includes('aadhaar_bank_seeded')
   );
   const [riskPanelOpen, setRiskPanelOpen] = useState<boolean>(hasPreSubValues);
+
+  useEffect(() => {
+    if (hasPreSubValues) {
+      setRiskPanelOpen(true);
+    }
+  }, [hasPreSubValues]);
 
   useEffect(() => {
     const currentParsed = parseAttendanceOrNull(attendanceText);
@@ -123,18 +179,37 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
     return maxVal !== undefined ? Math.min(maxVal, clampedMin) : clampedMin;
   };
 
+  const extractedSet = new Set(extractedFieldNames);
+
   const isFieldMissing = (field: keyof CitizenProfile): boolean =>
     missingFields.includes(field) && profile[field] == null;
 
-  const missingBadge = (field: keyof CitizenProfile) =>
-    isFieldMissing(field) ? (
-      <span
-        role="status"
-        className="inline-flex items-center px-sm py-0.5 rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm"
-      >
-        {t('notAnsweredYet')}
-      </span>
-    ) : null;
+  const missingBadge = (field: keyof CitizenProfile) => {
+    if (isFieldMissing(field)) {
+      return (
+        <span
+          role="status"
+          className="inline-flex items-center px-sm py-0.5 rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm"
+        >
+          {t('notAnsweredYet')}
+        </span>
+      );
+    }
+    if (extractedSet.has(field) && profile[field] != null) {
+      return (
+        <span className="inline-flex items-center px-sm py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
+          {t('fromYourStoryBadge')}
+        </span>
+      );
+    }
+    return null;
+  };
+
+  const hasAmendmentChanges = isOperatorAmendment
+    ? hasAnyProfileDifference(initialConfirmedProfile, profile)
+    : true;
+  const amendmentSubmitDisabled =
+    loading || (isOperatorAmendment && (!overrideReasonCode || !hasAmendmentChanges));
 
   const fieldHighlightClass = (field: keyof CitizenProfile) =>
     isFieldMissing(field)
@@ -274,6 +349,12 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
                     ...profile,
                     gender: nextGender,
                     is_pregnant_or_lactating: false,
+                  });
+                } else if (profile.gender === 'male') {
+                  onChangeProfile({
+                    ...profile,
+                    gender: nextGender,
+                    is_pregnant_or_lactating: null,
                   });
                 } else {
                   updateField('gender', nextGender);
@@ -437,13 +518,20 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
               >
                 {t('homeAreaLabel')}
               </span>
-              {residenceMissing && (
+              {residenceMissing ? (
                 <span
                   role="status"
                   className="inline-flex items-center px-md py-xs rounded-full bg-amber-surface text-on-amber-surface border border-amber-border font-label text-label-sm"
                 >
                   {t('notAnsweredYet')}
                 </span>
+              ) : (
+                extractedSet.has('residence_type') &&
+                profile.residence_type != null && (
+                  <span className="inline-flex items-center px-sm py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
+                    {t('fromYourStoryBadge')}
+                  </span>
+                )
               )}
             </div>
             <p
@@ -673,9 +761,12 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </div>
 
             <div className="flex flex-col gap-xs">
-              <span className="font-label text-label-md text-on-surface">
-                {t('bankStatusLabel')}
-              </span>
+              <div className="flex items-center justify-between gap-xs">
+                <span className="font-label text-label-md text-on-surface">
+                  {t('bankStatusLabel')}
+                </span>
+                {missingBadge('bank_account_status')}
+              </div>
               <div className="grid grid-cols-3 gap-sm" role="group" aria-label={t('bankStatusLabel')}>
                 {[
                   { label: t('bankStatusActive'), val: 'active' as string | null },
@@ -707,9 +798,12 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </div>
 
             <div className="flex flex-col gap-xs md:col-span-2">
-              <span className="font-label text-label-md text-on-surface">
-                {t('demographicMismatchLabel')}
-              </span>
+              <div className="flex items-center justify-between gap-xs">
+                <span className="font-label text-label-md text-on-surface">
+                  {t('demographicMismatchLabel')}
+                </span>
+                {missingBadge('name_dob_mismatch')}
+              </div>
               <div
                 className="grid grid-cols-1 sm:grid-cols-3 gap-sm max-w-2xl"
                 role="group"
@@ -741,9 +835,12 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
             </div>
 
             <div className="flex flex-col gap-xs md:col-span-2">
-              <span className="font-label text-label-md text-on-surface">
-                {t('expiredCertsLabel')}
-              </span>
+              <div className="flex items-center justify-between gap-xs">
+                <span className="font-label text-label-md text-on-surface">
+                  {t('expiredCertsLabel')}
+                </span>
+                {missingBadge('expired_certificates')}
+              </div>
               <div className="flex flex-wrap gap-md pt-xs">
                 {[
                   { id: 'DOC_INCOME_CERT', label: t('certIncome') },
@@ -772,6 +869,90 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
         )}
       </section>
 
+      {heldDocIds.length > 0 && (
+        <section
+          aria-label={t('detectedHeldDocsTitle')}
+          className="bg-emerald-surface text-on-emerald-surface border border-emerald-border rounded-lg p-lg flex flex-col gap-sm"
+        >
+          <div className="flex flex-col gap-0.5">
+            <h2 className="font-title text-title-md">{t('detectedHeldDocsTitle')}</h2>
+            <p className="font-body text-body-sm">{t('detectedHeldDocsHint')}</p>
+          </div>
+          <div className="flex flex-wrap gap-sm">
+            {heldDocIds.map((docId) => {
+              const docLabel = getDocLabel(docId, i18n.language);
+              return (
+                <span
+                  key={docId}
+                  className="inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface-card text-on-emerald-surface border border-emerald-border font-label text-label-sm"
+                >
+                  <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                    task_alt
+                  </span>
+                  <span>{docLabel}</span>
+                  {onRemoveHeldDoc && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveHeldDoc(docId)}
+                      aria-label={t('removeDocAria', { doc: docLabel })}
+                      className="ml-xs inline-flex items-center justify-center rounded-full hover:bg-emerald-surface p-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <span className="material-symbols-outlined text-body-sm" aria-hidden="true">
+                        close
+                      </span>
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {isOperatorAmendment && (
+        <section className="bg-amber-surface text-on-amber-surface border border-amber-border rounded-lg p-xl flex flex-col gap-md">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="font-title text-title-md">{t('auditedAmendmentSectionTitle')}</h2>
+            <p className="font-body text-body-sm">{t('auditedAmendmentSectionHint')}</p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-md">
+            <label className="flex flex-col gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('reasonForCorrectionLabel')}
+              </span>
+              <select
+                value={overrideReasonCode}
+                onChange={(e) =>
+                  onChangeOverrideReasonCode?.(e.target.value as OverrideReasonCode | '')
+                }
+                className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+              >
+                <option value="">{t('selectReasonPlaceholder')}</option>
+                {OVERRIDE_REASON_OPTIONS.map((code) => (
+                  <option key={code} value={code}>
+                    {getOverrideReasonLabel(code, i18n.language)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-xs">
+              <span className="font-label text-label-md text-on-surface">
+                {t('amendmentNoteLabel')}
+              </span>
+              <input
+                type="text"
+                maxLength={240}
+                value={overrideReasonNote}
+                onChange={(e) => onChangeOverrideReasonNote?.(e.target.value)}
+                placeholder={t('amendmentNotePlaceholder')}
+                className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+              />
+            </label>
+          </div>
+        </section>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -784,11 +965,19 @@ export const Step2ConfirmDetails: React.FC<Step2ConfirmDetailsProps> = ({
       <div className="flex items-center justify-end gap-md pt-sm">
         <button
           type="button"
-          disabled={loading}
+          disabled={amendmentSubmitDisabled}
           onClick={onConfirm}
           className="inline-flex items-center justify-center gap-sm px-xl py-md rounded-md bg-primary text-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-150"
         >
-          <span>{loading ? t('evaluatingBtn') : t('confirmBtn')}</span>
+          <span>
+            {loading
+              ? isOperatorAmendment
+                ? t('savingCorrectionBtn')
+                : t('evaluatingBtn')
+              : isOperatorAmendment
+                ? t('saveAuditedCorrectionBtn')
+                : t('confirmBtn')}
+          </span>
           <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
             arrow_forward
           </span>

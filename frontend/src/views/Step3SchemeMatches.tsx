@@ -17,6 +17,8 @@ interface Step3SchemeMatchesProps {
   onOpenChecklist: (schemeIds: string[]) => void;
   loadingDag: boolean;
   error?: string | null;
+  showOpenHandoutCta?: boolean;
+  onOpenHandout?: () => void;
 }
 
 export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
@@ -27,6 +29,8 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
   onOpenChecklist,
   loadingDag,
   error,
+  showOpenHandoutCta = false,
+  onOpenHandout,
 }) => {
   const { t, i18n } = useTranslation();
   const [expandedWhy, setExpandedWhy] = useState<Record<string, boolean>>({});
@@ -323,23 +327,37 @@ export const Step3SchemeMatches: React.FC<Step3SchemeMatchesProps> = ({
       )}
 
       <div className="pt-sm flex flex-col items-end gap-xs">
-        <button
-          type="button"
-          disabled={loadingDag || selectedSchemeIds.length === 0}
-          onClick={() => onOpenChecklist(selectedSchemeIds)}
-          className="inline-flex items-center justify-center gap-sm px-xl py-md rounded-md bg-primary text-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-150"
-        >
-          <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-            checklist
-          </span>
-          <span>
-            {loadingDag
-              ? t('planningBtn')
-              : selectedSchemeIds.length > 0
-                ? t('viewChecklistBtnCount', { count: selectedSchemeIds.length })
-                : t('viewChecklistBtn')}
-          </span>
-        </button>
+        <div className="flex flex-wrap items-center justify-end gap-sm">
+          {showOpenHandoutCta && onOpenHandout && (
+            <button
+              type="button"
+              onClick={onOpenHandout}
+              className="inline-flex items-center justify-center gap-sm px-lg py-md rounded-md bg-surface-card text-primary border border-outline font-label text-label-lg hover:bg-surface-subtle transition-colors duration-150"
+            >
+              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                print
+              </span>
+              <span>{t('openPrintableHandoutBtn')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={loadingDag || selectedSchemeIds.length === 0}
+            onClick={() => onOpenChecklist(selectedSchemeIds)}
+            className="inline-flex items-center justify-center gap-sm px-xl py-md rounded-md bg-primary text-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-150"
+          >
+            <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+              checklist
+            </span>
+            <span>
+              {loadingDag
+                ? t('planningBtn')
+                : selectedSchemeIds.length > 0
+                  ? t('viewChecklistBtnCount', { count: selectedSchemeIds.length })
+                  : t('viewChecklistBtn')}
+            </span>
+          </button>
+        </div>
         {eligible.length === 0 && incomplete.length === 0 ? (
           <p className="font-body text-body-sm text-on-surface-subtle text-right">
             {t('noChecklistSchemesNote')}

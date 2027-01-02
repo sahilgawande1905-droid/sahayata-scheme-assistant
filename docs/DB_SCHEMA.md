@@ -59,12 +59,13 @@ CREATE TABLE IF NOT EXISTS citizen_sessions (
     language TEXT NOT NULL DEFAULT 'en',   -- 'en' | 'hi' | 'mr'
     raw_input_text TEXT,
     extracted_profile_json TEXT,           -- Draft JSON from AI extraction / fallback / draft PATCH
-    confirmed_profile_json TEXT,           -- Human-confirmed JSON after Review Gate
+    confirmed_profile_json TEXT,           -- Human-confirmed JSON after Review Gate (mutable only via audited operator override)
+    original_confirmed_profile_json TEXT,  -- Immutable snapshot of the citizen's initial confirmed profile (0 -> 1 transition)
     is_profile_confirmed INTEGER NOT NULL DEFAULT 0, -- 1 = confirmed by user/operator, 0 = draft
     evaluation_results_json TEXT,          -- Deterministic 4-state evaluation output JSON
-    intake_meta_json TEXT,                 -- JSON object: {missing_fields, follow_up_questions, contradictions, ai_mode}
+    intake_meta_json TEXT,                 -- JSON object: {missing_fields, follow_up_questions, contradictions, ai_mode, extracted_field_names, detected_held_doc_ids}
     risk_warnings_json TEXT,               -- JSON array of pre-submission risk warnings
-    already_held_doc_ids_json TEXT,        -- JSON array of doc_id strings kept in sync with readiness_tracker
+    already_held_doc_ids_json TEXT,        -- JSON array of doc_id strings kept in sync with intake detection & readiness_tracker
     session_token TEXT,                    -- Per-session ownership token (added via _ensure_column migration)
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -128,5 +129,23 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     triggered_by TEXT NOT NULL DEFAULT 'api', -- 'api' | 'cli' | 'ci'
     benchmark_version TEXT,                -- Deterministic hash of seeded schemes, docs & personas for cache invalidation
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+---
+
+## 7. `operator_audit_log`
+Append-only governance audit trail recording every CSC operator profile amendment (`PROFILE_AMENDMENT`) made on an already-confirmed session via `POST /api/evaluate` (`operator_override=true`), bound to the authenticated Bearer `operator_id`, mandatory `OverrideReasonCode`, optional redacted note, exact field-level diffs, and UTC ISO timestamp.
+
+```sql
+CREATE TABLE IF NOT EXISTS operator_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    operator_id TEXT NOT NULL,
+    action_type TEXT NOT NULL,             -- e.g. 'PROFILE_AMENDMENT'
+    reason_code TEXT NOT NULL,             -- 'VERIFIED_PHYSICAL_DOC' | 'CORRECTED_TYPO' | 'RESOLVED_CONFLICT_WITH_CITIZEN' | 'UPDATED_COUNTER_DETAIL'
+    reason_note TEXT DEFAULT '',           -- Optional note (max 240 chars, PII-redacted)
+    field_diffs_json TEXT NOT NULL,        -- JSON array: [{field, old_value, new_value}]
+    created_at TEXT NOT NULL               -- UTC ISO-8601 timestamp
 );
 ```

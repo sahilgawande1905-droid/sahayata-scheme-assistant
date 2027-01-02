@@ -26,6 +26,7 @@ import type {
   IntakeContradiction,
   LanguageCode,
   OperatorMeResponse,
+  OverrideReasonCode,
   ReadinessDagResponse,
   RiskWarning,
   SchemeEvaluation,
@@ -100,6 +101,9 @@ export const App: React.FC = () => {
   const [isProfileConfirmed, setIsProfileConfirmed] = useState(false);
   const [rawText, setRawText] = useState('');
   const [profile, setProfile] = useState<Partial<CitizenProfile>>({});
+  const [initialConfirmedProfile, setInitialConfirmedProfile] =
+    useState<Partial<CitizenProfile> | null>(null);
+  const [extractedFieldNames, setExtractedFieldNames] = useState<string[]>([]);
   const [contradictions, setContradictions] = useState<IntakeContradiction[]>([]);
   const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
   const [missingFields, setMissingFields] = useState<string[]>([]);
@@ -110,6 +114,9 @@ export const App: React.FC = () => {
   const [heldDocIds, setHeldDocIds] = useState<string[]>([]);
   const [completedMap, setCompletedMap] = useState<Record<string, boolean>>({});
   const [docStatusMap, setDocStatusMap] = useState<Record<string, DocStatus>>({});
+  const [overrideReasonCode, setOverrideReasonCode] = useState<OverrideReasonCode | ''>('');
+  const [overrideReasonNote, setOverrideReasonNote] = useState('');
+  const [preferredQueueSessionId, setPreferredQueueSessionId] = useState<string | null>(null);
   const [disclaimer, setDisclaimer] = useState<string | undefined>(undefined);
 
   const [restoring, setRestoring] = useState(true);
@@ -135,6 +142,8 @@ export const App: React.FC = () => {
     setIsProfileConfirmed(false);
     setRawText('');
     setProfile({});
+    setInitialConfirmedProfile(null);
+    setExtractedFieldNames([]);
     setContradictions([]);
     setFollowUpQuestions([]);
     setMissingFields([]);
@@ -145,6 +154,8 @@ export const App: React.FC = () => {
     setHeldDocIds([]);
     setCompletedMap({});
     setDocStatusMap({});
+    setOverrideReasonCode('');
+    setOverrideReasonNote('');
     setDisclaimer(undefined);
     setError(null);
   };
@@ -246,6 +257,10 @@ export const App: React.FC = () => {
         setIsProfileConfirmed(detail.is_profile_confirmed);
         setRawText(detail.raw_input_text ?? '');
         setProfile(detail.confirmed_profile ?? detail.extracted_profile ?? {});
+        setInitialConfirmedProfile(
+          detail.is_profile_confirmed ? detail.confirmed_profile ?? null : null
+        );
+        setExtractedFieldNames(detail.intake_meta?.extracted_field_names ?? []);
         setEvaluations(detail.evaluation_results ?? []);
         setRiskWarnings(detail.risk_warnings ?? []);
         setFollowUpQuestions(detail.intake_meta?.follow_up_questions ?? []);
@@ -480,6 +495,7 @@ export const App: React.FC = () => {
     clearOperatorToken();
     clearOperatorSessionTokens();
     setOperatorUser(null);
+    setPreferredQueueSessionId(null);
     setPortalMode('citizen');
     setOperatorTab('queue');
     clearPersistedSession();
@@ -535,6 +551,7 @@ export const App: React.FC = () => {
 
   const handleStartNewCheck = () => {
     transitionSeqRef.current += 1;
+    setPreferredQueueSessionId(null);
     if (portalMode === 'operator' && operatorUser) {
       sessionStorage.removeItem(STORAGE_KEYS.OP_SESSION_ID);
       sessionStorage.removeItem(STORAGE_KEYS.OP_STEP);
@@ -551,6 +568,7 @@ export const App: React.FC = () => {
     const seq = ++transitionSeqRef.current;
     const isOperator = portalMode === 'operator' && Boolean(operatorUser);
     const startFreshSession = isProfileConfirmed;
+    const preSelectedHeld = startFreshSession ? [] : heldDocIds;
     setLoading(true);
     setError(null);
     try {
@@ -560,11 +578,24 @@ export const App: React.FC = () => {
         language,
         mode: isOperator ? 'csc_operator' : 'citizen',
         existing_profile: startFreshSession ? {} : profile,
+        ...(preSelectedHeld.length > 0 ? { already_held_doc_ids: preSelectedHeld } : {}),
       });
       if (transitionSeqRef.current !== seq) return;
+      let nextHeld = res.detected_held_doc_ids ?? [];
+      if (preSelectedHeld.length > 0) {
+        try {
+          const synced = await getSessionDetail(res.session_id);
+          if (transitionSeqRef.current !== seq) return;
+          nextHeld = synced.already_held_doc_ids ?? nextHeld;
+        } catch {
+          nextHeld = Array.from(new Set([...preSelectedHeld, ...nextHeld]));
+        }
+      }
       setSessionId(res.session_id);
       setIsProfileConfirmed(false);
+      setInitialConfirmedProfile(null);
       setProfile(res.extracted_profile);
+      setExtractedFieldNames(res.extracted_field_names ?? []);
       setContradictions(res.contradictions);
       setFollowUpQuestions(res.follow_up_questions ?? []);
       setMissingFields(res.missing_fields ?? []);
@@ -572,9 +603,11 @@ export const App: React.FC = () => {
       setRiskWarnings([]);
       setDag(null);
       setChecklistSchemeIds([]);
-      setHeldDocIds([]);
+      setHeldDocIds(nextHeld);
       setCompletedMap({});
       setDocStatusMap({});
+      setOverrideReasonCode('');
+      setOverrideReasonNote('');
       setDisclaimer(res.disclaimer);
       setStep(2);
     } catch (err) {
@@ -588,6 +621,25 @@ export const App: React.FC = () => {
       if (transitionSeqRef.current === seq) {
         setLoading(false);
       }
+    }
+  };
+
+  const handleToggleDeskDoc = (docId: string) => {
+    setHeldDocIds((prev) =>
+      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
+    );
+  };
+
+  const handleRemoveHeldDocStep2 = (docId: string) => {
+    const nextHeld = heldDocIds.filter((id) => id !== docId);
+    const isOperator = portalMode === 'operator' && Boolean(operatorUser);
+    setHeldDocIds(nextHeld);
+    if (sessionId && !isProfileConfirmed) {
+      void patchSessionDraft(sessionId, { already_held_doc_ids: nextHeld }).catch((err) => {
+        if (isOperator && err instanceof ApiError && err.status === 401) {
+          handleOperatorAuthExpired();
+        }
+      });
     }
   };
 
@@ -614,20 +666,34 @@ export const App: React.FC = () => {
     const sid = sessionId || `sess_${Date.now()}`;
     const seq = ++transitionSeqRef.current;
     const isOperator = portalMode === 'operator' && Boolean(operatorUser);
+    const isAmendment = isOperator && isProfileConfirmed;
+    if (isAmendment && !overrideReasonCode) {
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
+      const trimmedNote = overrideReasonNote.trim();
       const res = await evaluateSchemes({
         session_id: sid,
         confirmed: true,
         confirmed_profile: profile,
         language,
         mode: isOperator ? 'csc_operator' : 'citizen',
-        ...(isOperator ? { operator_override: true } : {}),
+        ...(isAmendment
+          ? {
+              operator_override: true,
+              override_reason_code: overrideReasonCode as OverrideReasonCode,
+              ...(trimmedNote ? { override_reason_note: trimmedNote } : {}),
+            }
+          : {}),
       });
       if (transitionSeqRef.current !== seq) return;
       setSessionId(res.session_id);
       setIsProfileConfirmed(true);
+      setInitialConfirmedProfile(profile);
+      setOverrideReasonCode('');
+      setOverrideReasonNote('');
       setEvaluations(res.evaluations);
       setRiskWarnings(res.risk_warnings);
       setChecklistSchemeIds([]);
@@ -807,11 +873,16 @@ export const App: React.FC = () => {
 
   const handleResumeInWizard = (detail: SessionDetailResponse) => {
     transitionSeqRef.current += 1;
+    setPreferredQueueSessionId(null);
     setLoading(false);
     setSessionId(detail.session_id);
     setIsProfileConfirmed(detail.is_profile_confirmed);
     setRawText(detail.raw_input_text ?? '');
     setProfile(detail.confirmed_profile ?? detail.extracted_profile ?? {});
+    setInitialConfirmedProfile(
+      detail.is_profile_confirmed ? detail.confirmed_profile ?? null : null
+    );
+    setExtractedFieldNames(detail.intake_meta?.extracted_field_names ?? []);
     setEvaluations(detail.evaluation_results ?? []);
     setContradictions(detail.intake_meta?.contradictions ?? []);
     setFollowUpQuestions(detail.intake_meta?.follow_up_questions ?? []);
@@ -821,6 +892,8 @@ export const App: React.FC = () => {
     setHeldDocIds(detail.already_held_doc_ids ?? []);
     setCompletedMap({});
     setDocStatusMap({});
+    setOverrideReasonCode('');
+    setOverrideReasonNote('');
     setRiskWarnings(detail.risk_warnings ?? []);
     setError(null);
     setPortalMode('operator');
@@ -828,9 +901,16 @@ export const App: React.FC = () => {
     setStep(2);
   };
 
-  const showWizard =
-    portalMode === 'citizen' ||
-    (portalMode === 'operator' && Boolean(operatorUser) && operatorTab === 'intake');
+  const handleOpenOperatorHandout = () => {
+    if (!sessionId) return;
+    setPreferredQueueSessionId(sessionId);
+    setPortalMode('operator');
+    setOperatorTab('queue');
+  };
+
+  const isOperatorIntake =
+    portalMode === 'operator' && Boolean(operatorUser) && operatorTab === 'intake';
+  const showWizard = portalMode === 'citizen' || isOperatorIntake;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -873,6 +953,9 @@ export const App: React.FC = () => {
               onSubmit={() => void handleExtract()}
               loading={loading}
               error={error}
+              operatorId={isOperatorIntake ? operatorUser?.operator_id ?? null : null}
+              deskDocIds={isOperatorIntake ? heldDocIds : []}
+              onToggleDeskDoc={isOperatorIntake ? handleToggleDeskDoc : undefined}
             />
           )}
 
@@ -884,6 +967,15 @@ export const App: React.FC = () => {
               onDismissContradiction={handleDismissContradiction}
               followUpQuestions={followUpQuestions}
               missingFields={missingFields}
+              extractedFieldNames={extractedFieldNames}
+              heldDocIds={heldDocIds}
+              onRemoveHeldDoc={handleRemoveHeldDocStep2}
+              isOperatorAmendment={isOperatorIntake && isProfileConfirmed}
+              initialConfirmedProfile={initialConfirmedProfile}
+              overrideReasonCode={overrideReasonCode}
+              onChangeOverrideReasonCode={setOverrideReasonCode}
+              overrideReasonNote={overrideReasonNote}
+              onChangeOverrideReasonNote={setOverrideReasonNote}
               onBack={() => goToStep(1)}
               onConfirm={() => void handleConfirmEvaluate()}
               loading={loading}
@@ -900,6 +992,8 @@ export const App: React.FC = () => {
               onOpenChecklist={(ids) => void handleBuildDag(ids)}
               loadingDag={loading}
               error={error}
+              showOpenHandoutCta={isOperatorIntake && Boolean(sessionId)}
+              onOpenHandout={handleOpenOperatorHandout}
             />
           )}
 
@@ -916,12 +1010,15 @@ export const App: React.FC = () => {
               onChangeDocStatus={(docId, status) => void handleUpdateDocStatus(docId, status)}
               onBack={() => goToStep(3)}
               error={error}
+              showOpenHandoutCta={isOperatorIntake && Boolean(sessionId)}
+              onOpenHandout={handleOpenOperatorHandout}
             />
           )}
 
           {portalMode === 'operator' && operatorUser && operatorTab === 'queue' && (
             <HelperConsole
               language={language}
+              initialSelectedSessionId={preferredQueueSessionId}
               onResumeInWizard={handleResumeInWizard}
               onAuthExpired={handleOperatorAuthExpired}
             />

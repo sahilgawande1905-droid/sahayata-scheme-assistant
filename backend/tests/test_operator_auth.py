@@ -332,7 +332,21 @@ def test_operator_can_list_read_override_in_place_and_update_readiness(client, m
     )
     assert r_no_override.status_code == 409
 
-    # Operator with operator_override=True updates in place
+    # Operator without override_reason_code gets 422 when changing confirmed profile
+    r_missing_reason = client.post(
+        "/api/evaluate",
+        headers=op_headers,
+        json={
+            "session_id": sid,
+            "confirmed": True,
+            "confirmed_profile": resolved_profile,
+            "operator_override": True,
+        },
+    )
+    assert r_missing_reason.status_code == 422
+    assert r_missing_reason.json()["detail"] == "Operator profile amendments require a reason code."
+
+    # Operator with operator_override=True and override_reason_code updates in place
     r_override = client.post(
         "/api/evaluate",
         headers=op_headers,
@@ -341,6 +355,8 @@ def test_operator_can_list_read_override_in_place_and_update_readiness(client, m
             "confirmed": True,
             "confirmed_profile": resolved_profile,
             "operator_override": True,
+            "override_reason_code": "RESOLVED_CONFLICT_WITH_CITIZEN",
+            "override_reason_note": "Citizen clarified not a taxpayer",
         },
     )
     assert r_override.status_code == 200

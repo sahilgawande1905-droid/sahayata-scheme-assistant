@@ -10,8 +10,10 @@ import {
   updateReadinessDoc,
 } from '../api/client';
 import type {
+  CitizenProfile,
   DocStatus,
   LanguageCode,
+  OverrideReasonCode,
   ReadinessDocStatus,
   ReadinessSessionResponse,
   RiskWarning,
@@ -19,10 +21,18 @@ import type {
   SessionDetailResponse,
   SessionSummary,
 } from '../types/api';
-import { formatFieldValue, formatPlainLanguageText, getFieldLabel } from '../utils/labels';
+import {
+  formatAuditTimestamp,
+  formatFieldValue,
+  formatPlainLanguageText,
+  getFieldLabel,
+  getOverrideReasonLabel,
+  OVERRIDE_REASON_OPTIONS,
+} from '../utils/labels';
 
 interface HelperConsoleProps {
   language: LanguageCode;
+  initialSelectedSessionId?: string | null;
   onResumeInWizard: (detail: SessionDetailResponse) => void;
   onAuthExpired?: () => void;
 }
@@ -51,16 +61,20 @@ function groupDocsByOfficePhase(
 
 export const HelperConsole: React.FC<HelperConsoleProps> = ({
   language,
+  initialSelectedSessionId = null,
   onResumeInWizard,
   onAuthExpired,
 }) => {
   const { t, i18n } = useTranslation();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedSessionId);
   const [detail, setDetail] = useState<SessionDetailResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessSessionResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [resolvingField, setResolvingField] = useState<string | null>(null);
+  const [stagedClears, setStagedClears] = useState<Record<string, boolean>>({});
+  const [overrideReasonCode, setOverrideReasonCode] = useState<OverrideReasonCode | ''>('');
+  const [overrideReasonNote, setOverrideReasonNote] = useState('');
+  const [savingCorrection, setSavingCorrection] = useState(false);
   const [generatingChecklist, setGeneratingChecklist] = useState(false);
   const [updatingDocId, setUpdatingDocId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +90,7 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
     return false;
   };
 
-  const loadSessions = async () => {
+  const loadSessions = async (preferredId?: string | null) => {
     const seq = ++sessionsSeqRef.current;
     setLoading(true);
     setError(null);
@@ -84,7 +98,8 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
       const res = await listSessions(25);
       if (sessionsSeqRef.current !== seq) return;
       setSessions(res.sessions);
-      if (res.sessions.length > 0 && !selectedId) {
+      const targetId = preferredId ?? selectedId;
+      if (res.sessions.length > 0 && !targetId) {
         setSelectedId(res.sessions[0].session_id);
       }
     } catch (err) {
@@ -99,11 +114,16 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
   };
 
   useEffect(() => {
-    void loadSessions();
+    if (initialSelectedSessionId) {
+      setSelectedId(initialSelectedSessionId);
+      void loadSessions(initialSelectedSessionId);
+    } else {
+      void loadSessions();
+    }
     return () => {
       sessionsSeqRef.current += 1;
     };
-  }, []);
+  }, [initialSelectedSessionId]);
 
   const loadSelectedCase = async (targetId: string, seq: number, isCancelled?: () => boolean) => {
     setError(null);
@@ -132,6 +152,9 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
   };
 
   useEffect(() => {
+    setStagedClears({});
+    setOverrideReasonCode('');
+    setOverrideReasonNote('');
     if (!selectedId) {
       setDetail(null);
       setReadiness(null);
@@ -198,14 +221,49 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
   const formatShortId = (id: string): string =>
     id.length > 14 ? `${id.slice(0, 12)}…` : id;
 
-  const handleResolveConflict = async (fieldToClear: string) => {
-    if (!detail) return;
-    const baseProfile = detail.confirmed_profile ?? detail.extracted_profile;
-    if (!baseProfile) return;
-    const updated = { ...baseProfile, [fieldToClear]: null };
-    setResolvingField(fieldToClear);
+  const baseProfileForEdit = detail?.confirmed_profile ?? detail?.extracted_profile ?? null;
+
+  const stagedFieldCount = Object.entries(stagedClears).filter(([field, active]) => {
+    if (!active || !baseProfileForEdit) return false;
+    return baseProfileForEdit[field as keyof CitizenProfile] != null;
+  }).length;
+
+  const canSaveAuditedCorrection = Boolean(
+    detail &&
+      baseProfileForEdit &&
+      stagedFieldCount > 0 &&
+      (!detail.is_profile_confirmed || overrideReasonCode !== '')
+  );
+
+  const handleStageConflictChoice = (keepField: string, clearField: string) => {
+    setStagedClears((prev) => {
+      const currentlySelected = Boolean(prev[clearField]) && !prev[keepField];
+      const next = { ...prev };
+      if (currentlySelected) {
+        delete next[clearField];
+      } else {
+        delete next[keepField];
+        next[clearField] = true;
+      }
+      return next;
+    });
+  };
+
+  const handleSaveAuditedCorrection = async () => {
+    if (!detail || !baseProfileForEdit || stagedFieldCount === 0) return;
+    if (detail.is_profile_confirmed && !overrideReasonCode) return;
+
+    const updated: Partial<CitizenProfile> = { ...baseProfileForEdit };
+    Object.entries(stagedClears).forEach(([field, active]) => {
+      if (active) {
+        (updated as Record<string, unknown>)[field] = null;
+      }
+    });
+
+    setSavingCorrection(true);
     setError(null);
     try {
+      const trimmedNote = overrideReasonNote.trim();
       await evaluateSchemes({
         session_id: detail.session_id,
         confirmed: true,
@@ -213,17 +271,22 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
         language,
         mode: 'csc_operator',
         operator_override: true,
+        ...(overrideReasonCode ? { override_reason_code: overrideReasonCode } : {}),
+        ...(trimmedNote ? { override_reason_note: trimmedNote } : {}),
       });
+      setStagedClears({});
+      setOverrideReasonCode('');
+      setOverrideReasonNote('');
       const seq = ++detailSeqRef.current;
       await Promise.all([
         loadSelectedCase(detail.session_id, seq),
-        loadSessions(),
+        loadSessions(detail.session_id),
       ]);
     } catch (err) {
       if (handlePossibleAuthError(err)) return;
       setError(err instanceof Error ? err.message : 'Failed to re-evaluate');
     } finally {
-      setResolvingField(null);
+      setSavingCorrection(false);
     }
   };
 
@@ -439,61 +502,144 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                     {t('noConflictsMsg', { count: eligibleSchemes.length })}
                   </div>
                 ) : (
-                  conflictEvals.map((ev) =>
-                    ev.conflicts.map((cf, i) => {
-                      const labelA = getFieldLabel(cf.field_a, i18n.language);
-                      const labelB = getFieldLabel(cf.field_b, i18n.language);
-                      const busy = resolvingField !== null;
-                      return (
-                        <div
-                          key={`${ev.scheme_id}-${i}`}
-                          className="p-md rounded-DEFAULT bg-surface-subtle border border-outline-subtle flex flex-col gap-sm"
-                        >
-                          <span className="font-label text-label-md text-on-surface">
-                            {ev.scheme_name}
-                          </span>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm">
-                            <div className="p-sm rounded-sm bg-surface-card border border-outline-subtle flex flex-col gap-xs">
-                              <span className="font-label text-label-sm text-on-surface-subtle">
-                                {labelA}
-                              </span>
-                              <span className="font-title text-title-md">
-                                {formatFieldValue(cf.value_a, i18n.language)}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleResolveConflict(cf.field_b)}
-                                className="mt-xs px-sm py-xs rounded-sm bg-primary text-on-primary font-label text-label-sm disabled:opacity-50"
-                              >
-                                {resolvingField === cf.field_b
-                                  ? t('resolvingConflictBtn')
-                                  : t('keepField', { field: labelA })}
-                              </button>
-                            </div>
-                            <div className="p-sm rounded-sm bg-surface-card border border-outline-subtle flex flex-col gap-xs">
-                              <span className="font-label text-label-sm text-on-surface-subtle">
-                                {labelB}
-                              </span>
-                              <span className="font-title text-title-md">
-                                {formatFieldValue(cf.value_b, i18n.language)}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleResolveConflict(cf.field_a)}
-                                className="mt-xs px-sm py-xs rounded-sm bg-surface-subtle text-on-surface border border-outline font-label text-label-sm disabled:opacity-50"
-                              >
-                                {resolvingField === cf.field_a
-                                  ? t('resolvingConflictBtn')
-                                  : t('keepField', { field: labelB })}
-                              </button>
+                  <div className="flex flex-col gap-md">
+                    <p className="font-body text-body-sm text-on-surface-subtle">
+                      {t('resolveConflictInstruction')}
+                    </p>
+                    {conflictEvals.map((ev) =>
+                      ev.conflicts.map((cf, i) => {
+                        const labelA = getFieldLabel(cf.field_a, i18n.language);
+                        const labelB = getFieldLabel(cf.field_b, i18n.language);
+                        const keepASelected =
+                          Boolean(stagedClears[cf.field_b]) && !stagedClears[cf.field_a];
+                        const keepBSelected =
+                          Boolean(stagedClears[cf.field_a]) && !stagedClears[cf.field_b];
+                        return (
+                          <div
+                            key={`${ev.scheme_id}-${i}`}
+                            className="p-md rounded-DEFAULT bg-surface-subtle border border-outline-subtle flex flex-col gap-sm"
+                          >
+                            <span className="font-label text-label-md text-on-surface">
+                              {ev.scheme_name}
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm">
+                              <div className="p-sm rounded-sm bg-surface-card border border-outline-subtle flex flex-col gap-xs">
+                                <div className="flex items-center justify-between gap-xs">
+                                  <span className="font-label text-label-sm text-on-surface-subtle">
+                                    {labelA}
+                                  </span>
+                                  {keepASelected && (
+                                    <span className="px-xs py-0.5 rounded-sm bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm">
+                                      {t('selectedFixBadge')}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-title text-title-md">
+                                  {formatFieldValue(cf.value_a, i18n.language)}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={savingCorrection}
+                                  aria-pressed={keepASelected}
+                                  onClick={() =>
+                                    handleStageConflictChoice(cf.field_a, cf.field_b)
+                                  }
+                                  className={
+                                    keepASelected
+                                      ? 'mt-xs px-sm py-xs rounded-sm bg-primary text-on-primary font-label text-label-sm disabled:opacity-50'
+                                      : 'mt-xs px-sm py-xs rounded-sm bg-surface-subtle text-on-surface border border-outline font-label text-label-sm hover:bg-primary-container disabled:opacity-50'
+                                  }
+                                >
+                                  {t('keepField', { field: labelA })}
+                                </button>
+                              </div>
+                              <div className="p-sm rounded-sm bg-surface-card border border-outline-subtle flex flex-col gap-xs">
+                                <div className="flex items-center justify-between gap-xs">
+                                  <span className="font-label text-label-sm text-on-surface-subtle">
+                                    {labelB}
+                                  </span>
+                                  {keepBSelected && (
+                                    <span className="px-xs py-0.5 rounded-sm bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm">
+                                      {t('selectedFixBadge')}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-title text-title-md">
+                                  {formatFieldValue(cf.value_b, i18n.language)}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={savingCorrection}
+                                  aria-pressed={keepBSelected}
+                                  onClick={() =>
+                                    handleStageConflictChoice(cf.field_b, cf.field_a)
+                                  }
+                                  className={
+                                    keepBSelected
+                                      ? 'mt-xs px-sm py-xs rounded-sm bg-primary text-on-primary font-label text-label-sm disabled:opacity-50'
+                                      : 'mt-xs px-sm py-xs rounded-sm bg-surface-subtle text-on-surface border border-outline font-label text-label-sm hover:bg-primary-container disabled:opacity-50'
+                                  }
+                                >
+                                  {t('keepField', { field: labelB })}
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })
-                  )
+                        );
+                      })
+                    )}
+
+                    <div className="p-md rounded-DEFAULT bg-amber-surface text-on-amber-surface border border-amber-border flex flex-col gap-md">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-md">
+                        <label className="flex flex-col gap-xs">
+                          <span className="font-label text-label-md text-on-surface">
+                            {t('reasonForCorrectionLabel')}
+                          </span>
+                          <select
+                            value={overrideReasonCode}
+                            onChange={(e) =>
+                              setOverrideReasonCode(e.target.value as OverrideReasonCode | '')
+                            }
+                            className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+                          >
+                            <option value="">{t('selectReasonPlaceholder')}</option>
+                            {OVERRIDE_REASON_OPTIONS.map((code) => (
+                              <option key={code} value={code}>
+                                {getOverrideReasonLabel(code, i18n.language)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-xs">
+                          <span className="font-label text-label-md text-on-surface">
+                            {t('amendmentNoteLabel')}
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={overrideReasonNote}
+                            onChange={(e) => setOverrideReasonNote(e.target.value)}
+                            placeholder={t('amendmentNotePlaceholder')}
+                            className="w-full px-md py-sm rounded-DEFAULT bg-surface-card text-on-surface border border-outline font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={savingCorrection || !canSaveAuditedCorrection}
+                          onClick={() => void handleSaveAuditedCorrection()}
+                          className="px-lg py-sm rounded-md bg-primary text-on-primary font-label text-label-md hover:opacity-95 disabled:opacity-50"
+                        >
+                          {savingCorrection
+                            ? t('savingCorrectionBtn')
+                            : t('saveAuditedCorrectionBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 )}
 
                 <div className="flex justify-end">
@@ -847,6 +993,56 @@ export const HelperConsole: React.FC<HelperConsoleProps> = ({
                     </ul>
                   )}
                 </div>
+
+                {/* Operator Amendments & Accountability Log (Visible on Screen and Print) */}
+                {detail.audit_trail && detail.audit_trail.length > 0 && (
+                  <div className="flex flex-col gap-sm print-break-inside-avoid border-t border-outline-subtle pt-md">
+                    <div className="flex flex-col gap-0.5">
+                      <h3 className="font-title text-title-md text-on-surface">
+                        {t('handoutAuditTitle')}
+                      </h3>
+                      <p className="font-body text-body-sm text-on-surface-subtle">
+                        {t('originalSubmissionPreservedNote')}
+                      </p>
+                    </div>
+                    <ul className="flex flex-col gap-sm">
+                      {detail.audit_trail.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="p-md rounded-DEFAULT bg-surface-subtle border border-outline-subtle flex flex-col gap-xs print-break-inside-avoid"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-xs">
+                            <span className="font-label text-label-md text-on-surface">
+                              {t('amendedByOperatorLine', {
+                                operator: entry.operator_id,
+                                time: formatAuditTimestamp(entry.created_at, i18n.language),
+                              })}
+                            </span>
+                            <span className="px-sm py-0.5 rounded-full bg-surface-card border border-outline-subtle font-label text-label-sm text-on-surface">
+                              {getOverrideReasonLabel(entry.reason_code, i18n.language)}
+                            </span>
+                          </div>
+                          {entry.reason_note && (
+                            <p className="font-body text-body-sm text-on-surface-subtle">
+                              {t('amendmentNoteLine', { note: entry.reason_note })}
+                            </p>
+                          )}
+                          <ul className="flex flex-col gap-0.5 pl-md list-disc font-body text-body-sm text-on-surface">
+                            {entry.field_diffs.map((diff, idx) => (
+                              <li key={`${entry.id}-diff-${idx}`}>
+                                <span className="font-label">
+                                  {getFieldLabel(diff.field, i18n.language)}
+                                </span>
+                                : {formatFieldValue(diff.old_value, i18n.language)} →{' '}
+                                {formatFieldValue(diff.new_value, i18n.language)}
+                              </li>
+                            ))}
+                          </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="font-body text-body-sm text-on-surface-subtle">

@@ -6,6 +6,12 @@ from app.core.config import MANDATORY_DISCLAIMER
 SessionIdStr = Annotated[str, Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_-]{2,64}$")]
 IdentifierStr = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 LanguageLiteral = Literal["en", "hi", "mr"]
+OverrideReasonCode = Literal[
+    "VERIFIED_PHYSICAL_DOC",
+    "CORRECTED_TYPO",
+    "RESOLVED_CONFLICT_WITH_CITIZEN",
+    "UPDATED_COUNTER_DETAIL",
+]
 
 
 class CitizenProfileStrict(BaseModel):
@@ -49,6 +55,7 @@ class IntakeExtractRequest(BaseModel):
     language: LanguageLiteral = "en"
     mode: Literal["citizen", "csc_operator"] = "citizen"
     existing_profile: CitizenProfileStrict = Field(default_factory=CitizenProfileStrict)
+    already_held_doc_ids: list[IdentifierStr] | None = Field(default=None, max_length=50)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -57,6 +64,8 @@ class IntakeExtractResponse(BaseModel):
     session_id: str
     mode: Literal["citizen", "csc_operator"] = "citizen"
     extracted_profile: CitizenProfileStrict
+    extracted_field_names: list[str] = Field(default_factory=list)
+    detected_held_doc_ids: list[str] = Field(default_factory=list)
     missing_fields: list[str]
     follow_up_questions: list[str]
     contradictions: list[IntakeContradictionOut] = Field(default_factory=list)
@@ -73,6 +82,8 @@ class EvaluateRequest(BaseModel):
     language: LanguageLiteral = "en"
     mode: Literal["citizen", "csc_operator"] = "citizen"
     operator_override: StrictBool = False
+    override_reason_code: OverrideReasonCode | None = None
+    override_reason_note: str | None = Field(default=None, max_length=240)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -229,6 +240,7 @@ class ReadinessUpdateResponse(BaseModel):
 class DraftSessionUpdateRequest(BaseModel):
     extracted_profile: CitizenProfileStrict | None = None
     contradictions: list[dict[str, Any]] | None = None
+    already_held_doc_ids: list[IdentifierStr] | None = Field(default=None, max_length=50)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -272,6 +284,23 @@ class SessionListResponse(BaseModel):
     disclaimer: str = MANDATORY_DISCLAIMER
 
 
+class OperatorAuditDiffOut(BaseModel):
+    field: str
+    old_value: Any
+    new_value: Any
+
+
+class OperatorAuditEntry(BaseModel):
+    id: int
+    session_id: str
+    operator_id: str
+    action_type: str
+    reason_code: str
+    reason_note: str = ""
+    field_diffs: list[OperatorAuditDiffOut]
+    created_at: str
+
+
 class SessionDetailResponse(BaseModel):
     session_id: str
     mode: Literal["citizen", "csc_operator"]
@@ -279,13 +308,88 @@ class SessionDetailResponse(BaseModel):
     raw_input_text: str | None = None
     extracted_profile: dict[str, Any] | None = None
     confirmed_profile: dict[str, Any] | None = None
+    original_confirmed_profile: dict[str, Any] | None = None
     is_profile_confirmed: bool
     evaluation_results: list[dict[str, Any]] | None = None
     intake_meta: dict[str, Any] | None = None
     risk_warnings: list[RiskWarningOut] | None = None
     already_held_doc_ids: list[str] | None = None
+    audit_trail: list[OperatorAuditEntry] = Field(default_factory=list)
     created_at: str
     updated_at: str
+    disclaimer: str = MANDATORY_DISCLAIMER
+
+
+class OperatorAuditLogResponse(BaseModel):
+    entries: list[OperatorAuditEntry]
+    total_count: int = 0
+    disclaimer: str = MANDATORY_DISCLAIMER
+
+
+class RiskWarningInsightOut(BaseModel):
+    code: str
+    message: str
+    count: int
+
+
+class SchemeMatchInsightOut(BaseModel):
+    scheme_id: str
+    scheme_name: str
+    eligible_count: int
+    incomplete_count: int
+    conflict_count: int
+
+
+class OperatorInsightsResponse(BaseModel):
+    total_sessions: int
+    citizen_sessions_count: int
+    operator_assisted_count: int
+    confirmed_sessions_count: int
+    open_conflict_sessions: int
+    total_amendments: int
+    top_risk_warnings: list[RiskWarningInsightOut]
+    scheme_match_counts: list[SchemeMatchInsightOut]
+    disclaimer: str = MANDATORY_DISCLAIMER
+
+
+class RulebookClauseOut(BaseModel):
+    clause_id: str
+    field: str
+    operator: str
+    value: Any
+    effective_date: str
+    discretionary: bool = False
+    rule_text: str
+
+
+class RulebookDocOut(BaseModel):
+    doc_id: str
+    name: str
+    issuing_office: str
+    avg_wait_days: int
+    fees_inr: int = 0
+    validity_days: int | None = None
+    prerequisites: list[str] = Field(default_factory=list)
+
+
+class RulebookSchemeOut(BaseModel):
+    scheme_id: str
+    name: str
+    department: str
+    category: str
+    jurisdiction: str
+    version: str
+    effective_from: str
+    source_label: str
+    description: str
+    has_discretionary: bool
+    clauses: list[RulebookClauseOut]
+    required_docs: list[RulebookDocOut]
+
+
+class OperatorRulebookResponse(BaseModel):
+    schemes: list[RulebookSchemeOut]
+    total_schemes: int = 0
     disclaimer: str = MANDATORY_DISCLAIMER
 
 

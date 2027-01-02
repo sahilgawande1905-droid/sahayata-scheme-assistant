@@ -15,6 +15,8 @@ interface Step4VisitPlanProps {
   onChangeDocStatus: (docId: string, status: DocStatus) => void;
   onBack: () => void;
   error?: string | null;
+  showOpenHandoutCta?: boolean;
+  onOpenHandout?: () => void;
 }
 
 export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
@@ -29,6 +31,8 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
   onChangeDocStatus,
   onBack,
   error,
+  showOpenHandoutCta = false,
+  onOpenHandout,
 }) => {
   const { t, i18n } = useTranslation();
 
@@ -321,16 +325,30 @@ export const Step4VisitPlan: React.FC<Step4VisitPlanProps> = ({
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center justify-center gap-sm px-lg py-md rounded-md bg-surface-card text-primary border border-outline font-label text-label-lg hover:bg-surface-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-150"
-        >
-          <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-            print
-          </span>
-          <span>{t('printChecklistBtn')}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-sm">
+          {showOpenHandoutCta && onOpenHandout && (
+            <button
+              type="button"
+              onClick={onOpenHandout}
+              className="inline-flex items-center justify-center gap-sm px-lg py-md rounded-md bg-primary text-on-primary font-label text-label-lg hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-150"
+            >
+              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                assignment_ind
+              </span>
+              <span>{t('openPrintableHandoutBtn')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center justify-center gap-sm px-lg py-md rounded-md bg-surface-card text-primary border border-outline font-label text-label-lg hover:bg-surface-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-150"
+          >
+            <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+              print
+            </span>
+            <span>{t('printChecklistBtn')}</span>
+          </button>
+        </div>
       </section>
     </main>
   );

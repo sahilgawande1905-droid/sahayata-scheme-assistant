@@ -1,7 +1,18 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LanguageCode } from '../types/api';
-import { normalizeLang } from '../utils/labels';
+import { getDocLabel, normalizeLang } from '../utils/labels';
+
+const COUNTER_DESK_DOC_IDS: readonly string[] = [
+  'DOC_AADHAAR',
+  'DOC_BPL_CARD',
+  'DOC_INCOME_CERT',
+  'DOC_CASTE_CERT',
+  'DOC_LAND_RECORD',
+  'DOC_BANK_SEED',
+  'DOC_DOMICILE',
+  'DOC_DEATH_CERT',
+];
 
 const STARTER_STORIES: Array<{
   icon: string;
@@ -61,6 +72,9 @@ interface Step1TellUsProps {
   onSubmit: () => void;
   loading: boolean;
   error: string | null;
+  operatorId?: string | null;
+  deskDocIds?: string[];
+  onToggleDeskDoc?: (docId: string) => void;
 }
 
 export const Step1TellUs: React.FC<Step1TellUsProps> = ({
@@ -69,12 +83,36 @@ export const Step1TellUs: React.FC<Step1TellUsProps> = ({
   onSubmit,
   loading,
   error,
+  operatorId = null,
+  deskDocIds = [],
+  onToggleDeskDoc,
 }) => {
   const { t, i18n } = useTranslation();
   const currentLang = normalizeLang(i18n.language);
+  const deskDocSet = new Set(deskDocIds);
 
   return (
     <main className="flex-1 max-w-4xl w-full mx-auto px-lg py-2xl flex flex-col gap-xl">
+      {operatorId && (
+        <section
+          role="region"
+          aria-label={t('walkInCounterBanner', { id: operatorId })}
+          className="bg-amber-surface text-on-amber-surface border border-amber-border rounded-lg px-lg py-md flex flex-wrap items-center justify-between gap-sm"
+        >
+          <div className="flex items-center gap-sm">
+            <span className="material-symbols-outlined text-title-lg shrink-0" aria-hidden="true">
+              support_agent
+            </span>
+            <div className="flex flex-col">
+              <span className="font-title text-title-md">
+                {t('walkInCounterBanner', { id: operatorId })}
+              </span>
+              <span className="font-body text-body-sm">{t('walkInCounterNote')}</span>
+            </div>
+          </div>
+        </section>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-md">
         <span className="inline-flex items-center px-md py-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
           {t('step1Badge')}
@@ -132,6 +170,42 @@ export const Step1TellUs: React.FC<Step1TellUsProps> = ({
             ))}
           </div>
         </div>
+
+        {operatorId && onToggleDeskDoc && (
+          <div className="pt-md border-t border-outline-subtle flex flex-col gap-sm">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-label text-label-md text-on-surface">
+                {t('deskDocsTitle')}
+              </span>
+              <span className="font-body text-body-sm text-on-surface-subtle">
+                {t('deskDocsHint')}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-sm" role="group" aria-label={t('deskDocsTitle')}>
+              {COUNTER_DESK_DOC_IDS.map((docId) => {
+                const selected = deskDocSet.has(docId);
+                return (
+                  <button
+                    key={docId}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onToggleDeskDoc(docId)}
+                    className={
+                      selected
+                        ? 'inline-flex items-center gap-xs px-md py-xs rounded-full bg-emerald-surface text-on-emerald-surface border border-emerald-border font-label text-label-sm transition-colors duration-150'
+                        : 'inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface-subtle text-on-surface-subtle border border-outline-subtle hover:border-primary font-label text-label-sm transition-colors duration-150'
+                    }
+                  >
+                    <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                      {selected ? 'check_circle' : 'add_circle_outline'}
+                    </span>
+                    <span>{getDocLabel(docId, i18n.language)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {error && (
           <div

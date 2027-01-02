@@ -8,8 +8,11 @@ import type {
   EvaluateResponse,
   IntakeExtractResponse,
   LanguageCode,
+  OperatorAuditLogResponse,
+  OperatorInsightsResponse,
   OperatorLoginResponse,
   OperatorMeResponse,
+  OperatorRulebookResponse,
   ReadinessDagResponse,
   ReadinessSessionResponse,
   ReadinessUpdateResponse,
@@ -194,6 +197,7 @@ export function extractIntake(payload: {
   language: LanguageCode;
   mode: AppMode;
   existing_profile?: Partial<CitizenProfile>;
+  already_held_doc_ids?: string[];
 }): Promise<IntakeExtractResponse> {
   return requestJson<IntakeExtractResponse>(
     '/api/intake/extract',
@@ -301,4 +305,16 @@ export function getBenchmark(run = false): Promise<BenchmarkResponse> {
 
 export function runBenchmark(): Promise<BenchmarkResponse> {
   return requestJson('/api/eval/benchmark/run', { method: 'POST' });
+}
+
+export function getOperatorAuditLog(limit = 50): Promise<OperatorAuditLogResponse> {
+  return requestJson<OperatorAuditLogResponse>(`/api/operator/audit-log?limit=${limit}`);
+}
+
+export function getOperatorInsights(): Promise<OperatorInsightsResponse> {
+  return requestJson<OperatorInsightsResponse>('/api/operator/insights');
+}
+
+export function getOperatorRulebook(): Promise<OperatorRulebookResponse> {
+  return requestJson<OperatorRulebookResponse>('/api/operator/rulebook');
 }
